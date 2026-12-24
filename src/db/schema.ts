@@ -19,7 +19,7 @@ export const ips = sqliteTable('ips', {
 
 /**
  * 品类树：parent_id 自关联
- * 一级：吧唧 / 亚克力立牌 / ...
+ * 当前全部为一级品类：吧唧 / 亚克力立牌 / 亚克力摆件 / 工卡 / 套组
  * 二级：吧唧 → 入队吧唧 / 特殊吧唧
  */
 export const categories = sqliteTable('categories', {

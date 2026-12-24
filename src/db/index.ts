@@ -23,7 +23,7 @@ export const db = drizzle(sqlite)
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
 
-/** 当前品类：吧唧为通用徽章品类，亚克力下挂立牌/摆件，工卡、套组为独立品类 */
+/** 当前品类：吧唧为通用徽章品类，亚克力立牌 / 亚克力摆件 / 工卡 / 套组均为独立一级品类 */
 const DEFAULT_CATEGORIES: Array<{
   code: string
   name: string
@@ -31,9 +31,8 @@ const DEFAULT_CATEGORIES: Array<{
   sortOrder: number
 }> = [
   { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
-  { code: 'acrylic', name: '亚克力', parentCode: null, sortOrder: 2 },
-  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: 'acrylic', sortOrder: 3 },
-  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: 'acrylic', sortOrder: 4 },
+  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: null, sortOrder: 3 },
+  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: null, sortOrder: 4 },
   { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 5 },
   { code: 'bundle', name: '套组', parentCode: null, sortOrder: 6 }
 ]
@@ -42,6 +41,7 @@ const DEFAULT_CATEGORIES: Array<{
 const OBSOLETE_CATEGORY_CODES = [
   'avatar-badge',
   'badge-special',
+  'acrylic',
   'badge-team',
   'acrylic-charm',
   'color-paper',

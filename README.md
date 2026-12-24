@@ -91,7 +91,7 @@ pnpm start      # 运行编译后的 dist/index.js
 - `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, stock, location, status, note, created_at, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端动态生成：有关联系列时按「系列 · 品类 · 角色」（例如 `深空映像 · 吧唧 · 千咲`），没有系列时按「品类 · 角色」（例如 `工卡 · 千咲`），角色为空时只用前面部分。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
 - 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
-- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前为：吧唧（通用徽章品类）、亚克力（亚克力立牌 / 亚克力摆件）、工卡、套组；`series` 已包含头像双闪、鎏金浮影、深空映像，以及其他示例系列。
+- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前为：吧唧（通用徽章品类）、亚克力立牌、亚克力摆件、工卡、套组（均无父类）；`series` 已包含头像双闪、鎏金浮影、深空映像，以及其他示例系列。
 - 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动时才写入示例数据（重置示例数据功能已移除）。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
 - `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色。

@@ -34,7 +34,7 @@ const inventoryInputSchema = z.object({
     .optional(),
   /** 角色名称字符串，多个用 / 、 , 分隔；后端拆分写入 characters 关联 */
   role: z.string().trim().max(120, '角色最多 120 个字符').default(''),
-  /** 品类名称，必须选择末级品类，如 头像吧唧 / 亚克力立牌 */
+  /** 品类名称，必须选择末级品类，如 吧唧 / 亚克力立牌 */
   category: z.string().trim().min(1, '请选择商品品类').max(40, '品类名称过长'),
   /** 可选：系列 id；不传时新建为空，更新时保留原值 */
   seriesId: z.number().int().positive('无效的系列').nullable().optional(),
