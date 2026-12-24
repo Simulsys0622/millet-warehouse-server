@@ -20,7 +20,7 @@ sqlite.pragma('busy_timeout = 5000')
 
 export const db = drizzle(sqlite)
 
-const CREATE_TABLES_SQL = `
+const CREATE_USERS_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,
@@ -30,9 +30,11 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'R_USER',
   created_at TEXT NOT NULL
 );
+`
 
-CREATE TABLE IF NOT EXISTS inventory_items (
-  id TEXT PRIMARY KEY,
+const createInventoryTableSql = (tableName: string) => `
+CREATE TABLE IF NOT EXISTS ${tableName} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   name TEXT NOT NULL,
   ip TEXT NOT NULL,
@@ -49,6 +51,34 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   updated_at TEXT NOT NULL
 );
 `
+
+/**
+ * 早期版本 inventory_items.id 是 TEXT（UUID）；这里自动迁移成 INTEGER PRIMARY KEY AUTOINCREMENT。
+ * 迁移保留全部业务字段，重新生成 1..N 的数字主键，并按原 rowid 顺序写入。
+ */
+function migrateInventoryIdToInteger() {
+  const columns = sqlite.prepare('PRAGMA table_info(inventory_items)').all() as Array<{
+    name: string
+    type: string
+  }>
+  if (columns.length === 0) return
+  const idColumn = columns.find((column) => column.name === 'id')
+  if (!idColumn || idColumn.type.toUpperCase() === 'INTEGER') return
+
+  sqlite.transaction(() => {
+    sqlite.exec('ALTER TABLE inventory_items RENAME TO inventory_items_old_textid')
+    sqlite.exec(createInventoryTableSql('inventory_items'))
+    sqlite.exec(`
+      INSERT INTO inventory_items
+        (sku, name, ip, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at)
+      SELECT
+        sku, name, ip, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at
+      FROM inventory_items_old_textid
+      ORDER BY rowid
+    `)
+    sqlite.exec('DROP TABLE inventory_items_old_textid')
+  })()
+}
 
 function seedUsers() {
   const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM users').get() as {
@@ -75,13 +105,27 @@ function seedUsers() {
   run()
 }
 
+/** 种子数据中的 id 是旧版 TEXT 示例 ID，插入时去掉它，让数据库自增数字主键 */
+function seedInventoryRows() {
+  return seedInventory.map((item) => {
+    const { id: _legacyId, ...row } = item
+    return row
+  })
+}
+
 function insertSeedInventory() {
-  db.insert(inventoryItems).values(seedInventory).run()
+  db.insert(inventoryItems).values(seedInventoryRows()).run()
 }
 
 /** 建表 + 首次启动时写入演示账号和 23 条示例库存 */
 export function initDatabase() {
-  sqlite.exec(CREATE_TABLES_SQL)
+  sqlite.exec(CREATE_USERS_SQL)
+  // 已有的旧 TEXT 主键表先迁移，否则新建数字主键表
+  const hasInventoryTable = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'")
+    .get()
+  if (hasInventoryTable) migrateInventoryIdToInteger()
+  else sqlite.exec(createInventoryTableSql('inventory_items'))
   seedUsers()
   const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM inventory_items').get() as {
     count: number
@@ -93,7 +137,7 @@ export function initDatabase() {
 export function resetInventoryToSeed() {
   db.transaction((tx) => {
     tx.delete(inventoryItems).run()
-    tx.insert(inventoryItems).values(seedInventory).run()
+    tx.insert(inventoryItems).values(seedInventoryRows()).run()
   })
   return db.select().from(inventoryItems).orderBy(sql`rowid`).all()
 }

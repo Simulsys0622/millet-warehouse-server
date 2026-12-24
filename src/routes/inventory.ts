@@ -1,7 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { and, eq, ne, sql } from 'drizzle-orm'
-import { randomUUID } from 'node:crypto'
 import { db, resetInventoryToSeed } from '../db/index.js'
 import { inventoryItems } from '../db/schema.js'
 import { env } from '../env.js'
@@ -41,13 +40,19 @@ const inventoryInputSchema = z.object({
   note: z.string().trim().max(200, '备注最多 200 个字符').default('')
 })
 
-const idParamsSchema = z.object({ id: z.string().min(1) })
+const idParamsSchema = z.object({
+  id: z
+    .string()
+    .regex(/^\d+$/, '无效的商品 ID')
+    .transform((value) => Number(value))
+    .refine((value) => Number.isSafeInteger(value) && value > 0, '无效的商品 ID')
+})
 
-function findById(id: string) {
+function findById(id: number) {
   return db.select().from(inventoryItems).where(eq(inventoryItems.id, id)).get()
 }
 
-function ensureSkuAvailable(sku: string, excludeId?: string) {
+function ensureSkuAvailable(sku: string, excludeId?: number) {
   const condition = excludeId
     ? and(eq(inventoryItems.sku, sku), ne(inventoryItems.id, excludeId))
     : eq(inventoryItems.sku, sku)
@@ -77,14 +82,12 @@ export async function inventoryRoutes(app: FastifyInstance) {
     ensureSkuAvailable(input.sku)
 
     const now = new Date().toISOString()
-    const item = {
-      id: `inv-${randomUUID()}`,
-      ...input,
-      createdAt: now,
-      updatedAt: now
-    }
-    db.insert(inventoryItems).values(item).run()
-    return ok(reply, item, '商品已新增')
+    const saved = db
+      .insert(inventoryItems)
+      .values({ ...input, createdAt: now, updatedAt: now })
+      .returning()
+      .get()
+    return ok(reply, saved, '商品已新增')
   })
 
   app.put('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {

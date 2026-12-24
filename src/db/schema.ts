@@ -13,7 +13,7 @@ export const users = sqliteTable('users', {
 
 /** 二次元周边库存台账 */
 export const inventoryItems = sqliteTable('inventory_items', {
-  id: text('id').primaryKey(),
+  id: integer('id').primaryKey({ autoIncrement: true }),
   sku: text('sku').notNull().unique(),
   name: text('name').notNull(),
   ip: text('ip').notNull(),
