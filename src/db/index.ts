@@ -51,7 +51,7 @@ const OBSOLETE_CATEGORY_CODES = [
   'stationery'
 ]
 
-/** 初始系列种子（示例数据；仅鸣潮） */
+/** 初始系列种子（仅全新数据库首次启动时写入；示例数据仅鸣潮） */
 const DEFAULT_SERIES: Array<{
   code: string
   name: string
@@ -59,16 +59,7 @@ const DEFAULT_SERIES: Array<{
   partnerName?: string
   sortOrder: number
 }> = [
-  { code: 'WW-RESONATOR', name: '共鸣者主题系列', kind: 'normal', sortOrder: 1 },
   { code: 'WW-DEEP-SPACE', name: '深空映像', kind: 'normal', sortOrder: 2 },
-  { code: 'WW-SKY-FREQ', name: '澄空漫频主题系列', kind: 'normal', sortOrder: 3 },
-  { code: 'WW-FOREST', name: '森林之中系列', kind: 'normal', sortOrder: 4 },
-  { code: 'WW-SHADOW', name: '于影中启明的决心系列', kind: 'normal', sortOrder: 5 },
-  { code: 'WW-SPRING', name: '春潮新晖系列', kind: 'limited', sortOrder: 6 },
-  { code: 'WW-ECLIPSE', name: '蚀光守辰主题快闪', kind: 'event', sortOrder: 7 },
-  { code: 'WW-X-SANRIO', name: '鸣潮 × 三丽鸥联动系列', kind: 'collab', partnerName: '三丽鸥', sortOrder: 8 },
-  { code: 'WW-X-LAWSON', name: '鸣潮 × 罗森联动系列', kind: 'collab', partnerName: '罗森', sortOrder: 9 },
-  { code: 'WW-X-KFC', name: '鸣潮 × KFC 联动系列', kind: 'collab', partnerName: 'KFC', sortOrder: 10 },
   { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', kind: 'normal', sortOrder: 11 },
   { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', kind: 'normal', sortOrder: 12 }
 ]
@@ -317,8 +308,8 @@ function getSeriesIdByName(name: string, ipId: number): number | null {
   const row = sqlite
     .prepare('SELECT id FROM series WHERE name = ? AND ip_id = ?')
     .get(name, ipId) as { id: number } | undefined
-  if (!row) throw new Error(`未找到系列：${name}`)
-  return row.id
+  // 示例库存里可能还引用着后来删掉的系列；全新库初始化时直接留空即可
+  return row?.id ?? null
 }
 
 function getOrCreateCharacterId(ipId: number, name: string): number {
@@ -510,18 +501,22 @@ export function initDatabase() {
   sqlite.exec(createCharactersTableSql)
   sqlite.exec(createSeriesTableSql)
   seedDefaultIps()
-  ensureDefaultCategories()
-  ensureDefaultSeries()
+  // 默认字典只在全新数据库首次启动时写入；用户删除/改过的数据不能在重启时被“复活”
+  const isFreshDatabase = !hadInventoryTable
+  if (isFreshDatabase) {
+    ensureDefaultCategories()
+    ensureDefaultSeries()
+  }
   migrateInventorySchemaIfNeeded()
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
   sqlite.exec(createInventoryItemCharactersTableSql)
   ensureCharactersVersionColumn()
-  ensureDefaultCharacters()
+  if (isFreshDatabase) ensureDefaultCharacters()
   seedUsers()
 
   // 只有全新数据库才写入示例库存；用户清空库存后重启不会自动把示例数据灌回来
-  if (!hadInventoryTable) insertSeedInventoryWithCharacters()
+  if (isFreshDatabase) insertSeedInventoryWithCharacters()
 }
 
 export function closeDatabase() {
