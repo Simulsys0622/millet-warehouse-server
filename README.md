@@ -49,7 +49,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | `Admin` | `123456` | `R_ADMIN` | 仓库管理员     |
 | `User`  | `123456` | `R_USER`  | 小葵（普通用户） |
 
-登录与用户信息的返回结构按前端 Art Design Pro 模板约定：登录返回 `{ token, refreshToken }`，`/api/user/info` 返回 `{ userId, userName, email, roles, buttons }`。
+登录与用户信息的返回结构按前端 Art Design Pro 模板约定：登录返回 `{ token, refreshToken }`，`/api/user/info` 返回 `{ userId, userName, roles, buttons }`。
 前端把 token 原样放在 `Authorization` 请求头（不带 `Bearer ` 前缀），后端两种形式都兼容。
 
 > 上线前请修改默认密码，并把 `ALLOW_RESET_DEMO` 设为 `false`。

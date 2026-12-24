@@ -52,7 +52,6 @@ export async function authRoutes(app: FastifyInstance) {
     return ok(reply, {
       userId: userRow.id,
       userName: userRow.displayName,
-      email: userRow.email,
       roles: [userRow.role],
       buttons: ['add', 'edit', 'delete']
     })

@@ -77,7 +77,6 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   display_name TEXT NOT NULL,
-  email TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'R_USER',
   created_at TEXT NOT NULL
 );`
@@ -421,21 +420,29 @@ function seedUsers() {
 
   // 演示账号，密码统一为 123456（上线前请修改）
   const defaultUsers = [
-    { username: 'Super', displayName: '星野店长', email: 'owner@millet.local', role: 'R_SUPER' },
-    { username: 'Admin', displayName: '仓库管理员', email: 'admin@millet.local', role: 'R_ADMIN' },
-    { username: 'User', displayName: '小葵', email: 'user@millet.local', role: 'R_USER' }
+    { username: 'Super', displayName: '星野店长', role: 'R_SUPER' },
+    { username: 'Admin', displayName: '仓库管理员', role: 'R_ADMIN' },
+    { username: 'User', displayName: '小葵', role: 'R_USER' }
   ]
   const passwordHash = bcrypt.hashSync('123456', 10)
   const insert = sqlite.prepare(
-    'INSERT INTO users (username, password_hash, display_name, email, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO users (username, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?)'
   )
   const now = new Date().toISOString()
   const run = sqlite.transaction(() => {
     for (const item of defaultUsers) {
-      insert.run(item.username, passwordHash, item.displayName, item.email, item.role, now)
+      insert.run(item.username, passwordHash, item.displayName, item.role, now)
     }
   })
   run()
+}
+
+/** 旧库 users 表可能还有 email 字段，自动删除（保留账号数据） */
+function migrateUsersRemoveEmail() {
+  const columns = getTableColumns('users')
+  if (columns.some((column) => column.name === 'email')) {
+    sqlite.exec('ALTER TABLE users DROP COLUMN email')
+  }
 }
 
 /** 写入 23 条示例库存，并同步角色关联 */
@@ -473,6 +480,7 @@ export function initDatabase() {
     sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'").get() !==
     undefined
   sqlite.exec(createUsersTableSql)
+  migrateUsersRemoveEmail()
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
