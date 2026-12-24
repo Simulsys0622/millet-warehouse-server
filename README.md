@@ -30,7 +30,7 @@ pnpm dev
 
 - API 地址：<http://127.0.0.1:8000>
 - 健康检查：`GET http://127.0.0.1:8000/api/health`
-- 首次启动会自动创建 `data/millet-warehouse.db`、建立数据表，并写入演示账号和 23 条示例库存。
+- 首次启动会自动创建 `data/millet-warehouse.db`、建立数据表，并写入演示账号、默认 IP 字典和 23 条《鸣潮》示例库存。
 
 常用脚本：
 
@@ -68,6 +68,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | POST   | `/api/auth/login`            | 登录：`{ userName, password }`         |
 | POST   | `/api/auth/logout`           | 退出（语义接口，前端清 token）         |
 | GET    | `/api/user/info`             | 当前用户信息（需登录）                 |
+| GET    | `/api/ips`                   | IP / 作品字典（需登录）                |
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
 | POST   | `/api/inventory`             | 新增商品，SKU 唯一                     |
@@ -80,7 +81,8 @@ pnpm start      # 运行编译后的 dist/index.js
 ## 数据与备份
 
 - 数据库文件：`data/millet-warehouse.db`，SQLite 已开启 `journal_mode=WAL`、`busy_timeout=5000`。
-- 已建立两张表：`users`、`inventory_items`，字段与前端 `InventoryItem` 保持一致（价格目前为 REAL 元）。
+- 已建立三张表：`users`、`ips`、`inventory_items`。`inventory_items.ip_id` 为外键，关联 `ips.id`；接口返回时会 JOIN 出 `ip` 名称，字段仍与前端 `InventoryItem` 保持一致（价格目前为 REAL 元）。
+- 初始 `ips` 为「鸣潮」「明日方舟」；`inventory_items` 默认的 23 条示例数据全部是《鸣潮》周边。新增商品时如果填写了不存在的 IP 名称，后端会自动往 `ips` 表新增一条记录，后续加《明日方舟》商品时直接在表单里选择或输入即可。
 - 每日备份示例（任选其一）：
   - 用 sqlite3 命令行：`sqlite3 data/millet-warehouse.db ".backup 'backup/millet-$(date +%F).db'"`
   - 停服或低峰时复制 `millet-warehouse.db`、`.db-wal`、`.db-shm`

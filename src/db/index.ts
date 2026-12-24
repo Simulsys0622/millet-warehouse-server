@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import bcrypt from 'bcryptjs'
-import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { env } from '../env.js'
 import { inventoryItems } from './schema.js'
@@ -20,7 +19,11 @@ sqlite.pragma('busy_timeout = 5000')
 
 export const db = drizzle(sqlite)
 
-const CREATE_USERS_SQL = `
+/** 初始 IP 字典：后续要加新 IP，在「新增商品」里输入新 IP 名称即可自动建档，也可以直接往 ips 表加一行 */
+const DEFAULT_IPS = ['鸣潮', '明日方舟']
+const UNCATEGORIZED_IP = '未分类'
+
+const createUsersTableSql = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,
@@ -32,12 +35,20 @@ CREATE TABLE IF NOT EXISTS users (
 );
 `
 
-const createInventoryTableSql = (tableName: string) => `
+const createIpsTableSql = `
+CREATE TABLE IF NOT EXISTS ips (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  created_at TEXT NOT NULL
+);
+`
+
+const createInventoryTableSql = (tableName = 'inventory_items') => `
 CREATE TABLE IF NOT EXISTS ${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip_id INTEGER NOT NULL REFERENCES ips(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   name TEXT NOT NULL,
-  ip TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL,
   spec TEXT NOT NULL,
@@ -52,31 +63,105 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
 );
 `
 
+type SqliteColumn = { name: string; type: string }
+
+function getTableColumns(tableName: string): SqliteColumn[] {
+  return sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as SqliteColumn[]
+}
+
+function seedDefaultIps() {
+  const insert = sqlite.prepare('INSERT OR IGNORE INTO ips (name, created_at) VALUES (?, ?)')
+  const now = new Date().toISOString()
+  for (const name of DEFAULT_IPS) insert.run(name, now)
+}
+
+/** 按名称找 IP，找不到就新建一行并返回 id */
+export function getOrCreateIpId(name: string): number {
+  const normalized = name.trim()
+  const existing = sqlite.prepare('SELECT id FROM ips WHERE name = ?').get(normalized) as
+    | { id: number }
+    | undefined
+  if (existing) return existing.id
+  const result = sqlite
+    .prepare('INSERT INTO ips (name, created_at) VALUES (?, ?)')
+    .run(normalized, new Date().toISOString())
+  return Number(result.lastInsertRowid)
+}
+
+function getIpIdByName(name: string): number {
+  const row = sqlite.prepare('SELECT id FROM ips WHERE name = ?').get(name) as
+    | { id: number }
+    | undefined
+  if (!row) throw new Error(`未找到 IP：${name}`)
+  return row.id
+}
+
 /**
- * 早期版本 inventory_items.id 是 TEXT（UUID）；这里自动迁移成 INTEGER PRIMARY KEY AUTOINCREMENT。
- * 迁移保留全部业务字段，重新生成 1..N 的数字主键，并按原 rowid 顺序写入。
+ * 迁移旧版 inventory_items：
+ * 1) 旧版 id 是 TEXT（seed-xx / UUID），新表统一为 INTEGER PRIMARY KEY AUTOINCREMENT
+ * 2) 旧版 ip 是 TEXT，新表用 ip_id 外键关联 ips.id
+ * 迁移过程中保留所有业务字段，并把旧的 ip 名称自动写入 ips 字典。
  */
-function migrateInventoryIdToInteger() {
-  const columns = sqlite.prepare('PRAGMA table_info(inventory_items)').all() as Array<{
-    name: string
-    type: string
-  }>
-  if (columns.length === 0) return
+function migrateInventoryTableIfNeeded() {
+  const columns = getTableColumns('inventory_items')
+  if (columns.length === 0) {
+    sqlite.exec(createInventoryTableSql())
+    return
+  }
+
+  const columnNames = columns.map((column) => column.name)
   const idColumn = columns.find((column) => column.name === 'id')
-  if (!idColumn || idColumn.type.toUpperCase() === 'INTEGER') return
+  const needsMigration =
+    !columnNames.includes('ip_id') || (idColumn?.type || '').toUpperCase() !== 'INTEGER'
+  if (!needsMigration) return
 
   sqlite.transaction(() => {
-    sqlite.exec('ALTER TABLE inventory_items RENAME TO inventory_items_old_textid')
-    sqlite.exec(createInventoryTableSql('inventory_items'))
-    sqlite.exec(`
+    const oldRows = sqlite
+      .prepare('SELECT rowid AS __rowid, * FROM inventory_items ORDER BY rowid')
+      .all() as Array<Record<string, unknown>>
+
+    if (!columnNames.includes('ip_id') && columnNames.includes('ip')) {
+      const insertIp = sqlite.prepare('INSERT OR IGNORE INTO ips (name, created_at) VALUES (?, ?)')
+      const now = new Date().toISOString()
+      for (const row of oldRows) {
+        const ipName = String(row.ip || '').trim() || UNCATEGORIZED_IP
+        insertIp.run(ipName, now)
+      }
+    }
+
+    sqlite.exec('ALTER TABLE inventory_items RENAME TO inventory_items_legacy')
+    sqlite.exec(createInventoryTableSql())
+    const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (sku, name, ip, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at)
-      SELECT
-        sku, name, ip, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at
-      FROM inventory_items_old_textid
-      ORDER BY rowid
+        (ip_id, sku, name, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    sqlite.exec('DROP TABLE inventory_items_old_textid')
+
+    for (const row of oldRows) {
+      let ipId: number
+      if (row.ip_id) {
+        ipId = Number(row.ip_id)
+      } else {
+        ipId = getOrCreateIpId(String(row.ip || '').trim() || UNCATEGORIZED_IP)
+      }
+      insert.run(
+        ipId,
+        row.sku,
+        row.name,
+        row.role ?? '',
+        row.category,
+        row.spec,
+        row.price,
+        row.stock,
+        row.safety_stock,
+        row.location,
+        row.status,
+        row.note ?? '',
+        row.created_at,
+        row.updated_at
+      )
+    }
+    sqlite.exec('DROP TABLE inventory_items_legacy')
   })()
 }
 
@@ -105,11 +190,11 @@ function seedUsers() {
   run()
 }
 
-/** 种子数据中的 id 是旧版 TEXT 示例 ID，插入时去掉它，让数据库自增数字主键 */
+/** 种子数据的 ip 是名称，插入 inventory_items 时转换为 ip_id；同时去掉旧版 TEXT id */
 function seedInventoryRows() {
   return seedInventory.map((item) => {
-    const { id: _legacyId, ...row } = item
-    return row
+    const { id: _legacyId, ip, ...row } = item
+    return { ...row, ipId: getIpIdByName(ip) }
   })
 }
 
@@ -117,31 +202,29 @@ function insertSeedInventory() {
   db.insert(inventoryItems).values(seedInventoryRows()).run()
 }
 
-/** 建表 + 首次启动时写入演示账号和 23 条示例库存 */
+/** 建表 + 数据迁移 + 首次启动时写入演示账号和 23 条《鸣潮》示例库存 */
 export function initDatabase() {
-  sqlite.exec(CREATE_USERS_SQL)
-  // 已有的旧 TEXT 主键表先迁移，否则新建数字主键表
-  const hasInventoryTable = sqlite
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'")
-    .get()
-  if (hasInventoryTable) migrateInventoryIdToInteger()
-  else sqlite.exec(createInventoryTableSql('inventory_items'))
+  sqlite.exec(createUsersTableSql)
+  sqlite.exec(createIpsTableSql)
+  seedDefaultIps()
+  migrateInventoryTableIfNeeded()
   seedUsers()
+
   const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM inventory_items').get() as {
     count: number
   }
   if (count === 0) insertSeedInventory()
 }
 
-/** 恢复为初始的 23 条示例库存（保留用户账号） */
+/** 恢复为初始的 23 条《鸣潮》示例库存（保留用户账号，IP 字典恢复为默认） */
 export function resetInventoryToSeed() {
   db.transaction((tx) => {
     tx.delete(inventoryItems).run()
-    // 重置示例数据时让自增主键重新从 1 开始，保持每次重置后的结果一致
-    sqlite.exec("DELETE FROM sqlite_sequence WHERE name = 'inventory_items'")
+    sqlite.exec("DELETE FROM sqlite_sequence WHERE name IN ('inventory_items', 'ips')")
+    sqlite.exec('DELETE FROM ips')
+    seedDefaultIps()
     tx.insert(inventoryItems).values(seedInventoryRows()).run()
   })
-  return db.select().from(inventoryItems).orderBy(sql`rowid`).all()
 }
 
 export function closeDatabase() {
