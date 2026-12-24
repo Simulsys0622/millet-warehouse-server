@@ -1,5 +1,7 @@
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
+import fastifyStatic from '@fastify/static'
+import fs from 'node:fs'
 import { ZodError } from 'zod'
 import { env } from './env.js'
 import { initDatabase } from './db/index.js'
@@ -52,6 +54,13 @@ export async function buildApp() {
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ code: 404, msg: '接口不存在', data: null })
   )
+
+  // 商品图片等业务文件由后端托管；/api/uploads/... 沿用现有 /api 代理，无需额外反代规则
+  fs.mkdirSync(env.uploadDir, { recursive: true })
+  await app.register(fastifyStatic, {
+    root: env.uploadDir,
+    prefix: '/api/uploads/'
+  })
 
   await registerAuth(app)
   await app.register(authRoutes)

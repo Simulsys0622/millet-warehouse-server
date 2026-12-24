@@ -16,6 +16,7 @@ export const env = {
     process.cwd(),
     process.env.DATABASE_PATH?.trim() || './data/millet-warehouse.db'
   ),
+  uploadDir: path.resolve(process.cwd(), process.env.UPLOAD_DIR?.trim() || './uploads'),
   jwtSecret: rawSecret || 'dev-only-secret-change-me',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN?.trim() || '7d',
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3006,http://127.0.0.1:3006')
