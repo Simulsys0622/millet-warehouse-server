@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { eq, getTableColumns, inArray, sql } from 'drizzle-orm'
+import { desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -115,7 +115,8 @@ function findById(id: number) {
 }
 
 function listAll() {
-  return attachRoles(baseQuery().orderBy(inventoryItems.id).all())
+  // 新商品排在最前面，和前端新增后的 unshift 保持一致
+  return attachRoles(baseQuery().orderBy(desc(inventoryItems.id)).all())
 }
 
 function findCategoryByName(name: string) {
