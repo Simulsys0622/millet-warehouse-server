@@ -22,7 +22,6 @@ import { requireAuth } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 和 location 由后端自动生成 */
 const inventoryInputSchema = z.object({
-  name: z.string().trim().min(1, '请输入商品名称').max(40, '商品名称最多 40 个字符'),
   /** IP 作品名称；不存在时会自动在 ips 表建档 */
   ip: z.string().trim().min(1, '请选择或填写所属 IP').max(60, '所属 IP 最多 60 个字符'),
   /** 商品图片链接（选填）；不填时前端使用品类默认图标 */
@@ -78,28 +77,35 @@ function baseQuery() {
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
 }
 
-/** 把角色关联拼成 `role` 文本，保持 InventoryItem.role 字段兼容 */
-function attachRoles<T extends { id: number }>(rows: T[]) {
-  if (rows.length === 0) return rows.map((row) => ({ ...row, role: '' }))
-  const ids = rows.map((row) => row.id)
-  const links = db
-    .select({
-      itemId: inventoryItemCharacters.inventoryItemId,
-      name: characters.name
-    })
-    .from(inventoryItemCharacters)
-    .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
-    .where(inArray(inventoryItemCharacters.inventoryItemId, ids))
-    .orderBy(inventoryItemCharacters.inventoryItemId, inventoryItemCharacters.sortOrder)
-    .all()
-
+/**
+ * 把角色关联拼成 `role` 文本，并用「品类 · 角色」作为接口返回的 name。
+ * name 不再存数据库，改了品类或角色时自动跟着变。
+ */
+function attachRoles<T extends { id: number; category: string }>(rows: T[]) {
   const map = new Map<number, string[]>()
-  for (const link of links) {
-    const list = map.get(link.itemId) ?? []
-    list.push(link.name)
-    map.set(link.itemId, list)
+  if (rows.length > 0) {
+    const ids = rows.map((row) => row.id)
+    const links = db
+      .select({
+        itemId: inventoryItemCharacters.inventoryItemId,
+        name: characters.name
+      })
+      .from(inventoryItemCharacters)
+      .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
+      .where(inArray(inventoryItemCharacters.inventoryItemId, ids))
+      .orderBy(inventoryItemCharacters.inventoryItemId, inventoryItemCharacters.sortOrder)
+      .all()
+
+    for (const link of links) {
+      const list = map.get(link.itemId) ?? []
+      list.push(link.name)
+      map.set(link.itemId, list)
+    }
   }
-  return rows.map((row) => ({ ...row, role: (map.get(row.id) ?? []).join(' / ') }))
+  return rows.map((row) => {
+    const role = (map.get(row.id) ?? []).join(' / ')
+    return { ...row, role, name: role ? `${row.category} · ${role}` : row.category }
+  })
 }
 
 function findById(id: number) {

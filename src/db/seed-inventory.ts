@@ -6,7 +6,6 @@
 export interface SeedInventoryItem {
   id: string
   sku: string
-  name: string
   ip: string
   category: string
   series: string
@@ -24,7 +23,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-01",
     "sku": "WW-BJ-001",
-    "name": "今汐 · 岁主共鸣者徽章套组",
     "ip": "鸣潮",
     "role": "今汐",
     "category": "头像吧唧",
@@ -40,7 +38,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-02",
     "sku": "WW-BJ-002",
-    "name": "守岸人 · 守夜人吧唧",
     "ip": "鸣潮",
     "role": "守岸人",
     "category": "头像吧唧",
@@ -56,7 +53,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-03",
     "sku": "WW-BJ-003",
-    "name": "椿 · 红椿吧唧",
     "ip": "鸣潮",
     "role": "椿",
     "category": "特殊吧唧",
@@ -72,7 +68,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-04",
     "sku": "WW-BJ-004",
-    "name": "长离 · 焚羽吧唧",
     "ip": "鸣潮",
     "role": "长离",
     "category": "特殊吧唧",
@@ -88,7 +83,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-05",
     "sku": "WW-LP-001",
-    "name": "今汐 · 乘霄山立牌",
     "ip": "鸣潮",
     "role": "今汐",
     "category": "亚克力立牌",
@@ -104,7 +98,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-06",
     "sku": "WW-LP-002",
-    "name": "守岸人 · 星海立牌",
     "ip": "鸣潮",
     "role": "守岸人",
     "category": "亚克力立牌",
@@ -120,7 +113,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-07",
     "sku": "WW-LP-003",
-    "name": "珂莱塔 · 朦胧之梦立牌",
     "ip": "鸣潮",
     "role": "珂莱塔",
     "category": "亚克力立牌",
@@ -136,7 +128,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-08",
     "sku": "WW-GJ-001",
-    "name": "椿 · 红椿花挂件",
     "ip": "鸣潮",
     "role": "椿",
     "category": "亚克力摆件",
@@ -152,7 +143,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-09",
     "sku": "WW-GJ-002",
-    "name": "洛可可 · 甜品屋挂件",
     "ip": "鸣潮",
     "role": "洛可可",
     "category": "亚克力摆件",
@@ -168,7 +158,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-10",
     "sku": "WW-GJ-003",
-    "name": "菲比 · 圣光挂件",
     "ip": "鸣潮",
     "role": "菲比",
     "category": "亚克力摆件",
@@ -184,7 +173,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-11",
     "sku": "WW-SZ-001",
-    "name": "相里要 · 龙吟色纸",
     "ip": "鸣潮",
     "role": "相里要",
     "category": "亚克力摆件",
@@ -200,7 +188,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-12",
     "sku": "WW-SZ-002",
-    "name": "忌炎 · 长夜色纸",
     "ip": "鸣潮",
     "role": "忌炎",
     "category": "亚克力摆件",
@@ -216,7 +203,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-13",
     "sku": "WW-SZ-003",
-    "name": "吟霖 · 紫电色纸",
     "ip": "鸣潮",
     "role": "吟霖",
     "category": "亚克力摆件",
@@ -232,7 +218,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-14",
     "sku": "WW-MR-001",
-    "name": "今汐 · 岁主毛绒",
     "ip": "鸣潮",
     "role": "今汐",
     "category": "套组",
@@ -248,7 +233,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-15",
     "sku": "WW-MR-002",
-    "name": "椿 · 红椿 Fufu 毛绒",
     "ip": "鸣潮",
     "role": "椿",
     "category": "套组",
@@ -264,7 +248,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-16",
     "sku": "WW-SB-001",
-    "name": "今汐 · 雕像手办 1/7",
     "ip": "鸣潮",
     "role": "今汐",
     "category": "套组",
@@ -280,7 +263,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-17",
     "sku": "WW-SB-002",
-    "name": "守岸人 · 星海手办",
     "ip": "鸣潮",
     "role": "守岸人",
     "category": "套组",
@@ -296,7 +278,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-18",
     "sku": "WW-SB-003",
-    "name": "卡提希娅 · 战损景品",
     "ip": "鸣潮",
     "role": "卡提希娅",
     "category": "套组",
@@ -312,7 +293,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-19",
     "sku": "WW-KP-001",
-    "name": "鸣潮 · 共鸣者收藏卡",
     "ip": "鸣潮",
     "role": "今汐 / 守岸人 / 椿",
     "category": "工卡",
@@ -328,7 +308,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-20",
     "sku": "WW-KP-002",
-    "name": "鸣潮 · 共鸣者角色卡（整盒）",
     "ip": "鸣潮",
     "role": "长离 / 今汐 / 相里要",
     "category": "工卡",
@@ -344,7 +323,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-21",
     "sku": "WW-WJ-001",
-    "name": "鸣潮 · B5 手账本",
     "ip": "鸣潮",
     "role": "今汐 / 守岸人",
     "category": "套组",
@@ -360,7 +338,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-22",
     "sku": "WW-WJ-002",
-    "name": "鸣潮 · 便签套装",
     "ip": "鸣潮",
     "role": "椿 / 洛可可",
     "category": "套组",
@@ -376,7 +353,6 @@ export const seedInventory: SeedInventoryItem[] = [
   {
     "id": "seed-23",
     "sku": "WW-WJ-003",
-    "name": "鸣潮 · 亚克力书签",
     "ip": "鸣潮",
     "role": "今汐 / 长离",
     "category": "套组",

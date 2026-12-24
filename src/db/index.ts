@@ -132,7 +132,6 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   category_id INTEGER NOT NULL REFERENCES categories(id),
   series_id INTEGER REFERENCES series(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
-  name TEXT NOT NULL,
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
@@ -355,7 +354,9 @@ function migrateInventorySchemaIfNeeded() {
   // 已经是规范化结构（带角色中间表），只是还留着要删除的旧字段：
   // 直接用 DROP COLUMN 删列，不能重建表，否则会破坏角色中间表的外键和关联。
   if (normalizedRelation) {
-    const removedColumns = ['spec', 'safety_stock', 'version'].filter((name) => names.includes(name))
+    const removedColumns = ['spec', 'safety_stock', 'version', 'name'].filter((name) =>
+      names.includes(name)
+    )
     const needsImageUrl = !names.includes('image_url')
     if (removedColumns.length > 0 || needsImageUrl) {
       sqlite.transaction(() => {
@@ -381,8 +382,8 @@ function migrateInventorySchemaIfNeeded() {
     sqlite.exec(createInventoryItemCharactersTableSql)
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, series_id, sku, name, price, stock, location, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, series_id, sku, price, stock, location, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const row of oldRows) {
@@ -397,7 +398,6 @@ function migrateInventorySchemaIfNeeded() {
         categoryId,
         seriesId,
         row.sku,
-        row.name,
         row.price,
         row.stock,
         row.location,
@@ -449,8 +449,8 @@ function migrateUsersRemoveEmail() {
 function insertSeedInventoryWithCharacters() {
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, name, price, stock, location, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, series_id, sku, price, stock, location, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
@@ -461,7 +461,6 @@ function insertSeedInventoryWithCharacters() {
       categoryId,
       seriesId,
       item.sku,
-      item.name,
       item.price,
       item.stock,
       item.location,

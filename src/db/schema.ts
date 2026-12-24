@@ -76,7 +76,6 @@ export const inventoryItems = sqliteTable('inventory_items', {
     .references(() => categories.id),
   seriesId: integer('series_id').references(() => series.id),
   sku: text('sku').notNull().unique(),
-  name: text('name').notNull(),
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
   imageUrl: text('image_url').notNull().default(''),
   price: real('price').notNull().default(0),
