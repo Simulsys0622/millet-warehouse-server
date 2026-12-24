@@ -75,7 +75,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
 | POST   | `/api/inventory`             | 新增商品（自动生成 SKU、库位、名称）    |
-| PUT    | `/api/inventory/:id`         | 修改商品（保留原 SKU，名称随品类/角色变化） |
+| PUT    | `/api/inventory/:id`         | 修改商品（保留原 SKU，名称随系列/品类/角色变化） |
 | POST   | `/api/inventory/:id/stock-in` | 快捷入库：传 `quantity`，库存直接累加 |
 | DELETE | `/api/inventory/:id`         | 删除商品                               |
 | GET    | `/api/uploads/*`             | 后端托管的业务文件（商品图片等静态资源） |
@@ -88,15 +88,15 @@ pnpm start      # 运行编译后的 dist/index.js
 - 数据库文件：`data/millet-warehouse.db`，SQLite 已开启 `journal_mode=WAL`、`busy_timeout=5000`。
 - 当前 7 张业务表：`users`、`ips`、`categories`（`parent_id` 自关联）、`characters`、`series`、`inventory_items`、`inventory_item_characters`（商品-角色多对多）。
 - `inventory_items` 通过 `ip_id`、`category_id`、`series_id` 关联字典表；接口返回时会 JOIN 出 `ip` / `category` / `series` 名称并聚合出 `role` 文本，仍兼容前端 `InventoryItem` 字段（价格目前为 REAL 元）。
-- `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, stock, location, status, note, created_at, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端按「品类 · 角色」动态生成（角色为空时只用品类名，例如 `工卡 · 千咲`、`工卡`）。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
+- `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, stock, location, status, note, created_at, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端动态生成：有关联系列时按「系列 · 品类 · 角色」（例如 `深空映像 · 吧唧 · 千咲`），没有系列时按「品类 · 角色」（例如 `工卡 · 千咲`），角色为空时只用前面部分。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
 - 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
-- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前是两级品类树：吧唧 → 头像吧唧 / 特殊吧唧，亚克力 → 亚克力立牌 / 亚克力摆件，另有工卡、套组两个独立品类；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
+- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前为：吧唧（通用徽章品类）、亚克力（亚克力立牌 / 亚克力摆件）、工卡、套组；`series` 已包含头像双闪、鎏金浮影、深空映像，以及其他示例系列。
 - 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动时才写入示例数据（重置示例数据功能已移除）。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
 - `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色。
 - 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 必须传末级子类名称，`seriesId` 为可选。请求不再需要 `name`（传了也会被忽略）。
-- 新增商品**不需要传 `sku` 和 `location`**：SKU 由后端自动生成（`MW-` 开头），存放库位按品类自动判断（头像吧唧/特殊吧唧 → A-01，亚克力立牌 → B-02，亚克力摆件 → C-03，工卡 → D-01，套组 → E-01）。编辑商品时保留原 SKU；改了品类才重新自动分配库位。
+- 新增商品**不需要传 `sku` 和 `location`**：SKU 由后端自动生成（`MW-` 开头），存放库位按品类自动判断（吧唧 → A-01，亚克力立牌 → B-02，亚克力摆件 → C-03，工卡 → D-01，套组 → E-01）。编辑商品时保留原 SKU；改了品类才重新自动分配库位。
 - 每日备份示例（任选其一）：
   - 用 sqlite3 命令行：`sqlite3 data/millet-warehouse.db ".backup 'backup/millet-$(date +%F).db'"`
   - 停服或低峰时复制 `millet-warehouse.db`、`.db-wal`、`.db-shm`

@@ -25,7 +25,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "sku": "WW-BJ-001",
     "ip": "鸣潮",
     "role": "今汐",
-    "category": "头像吧唧",
+    "category": "吧唧",
     "price": 39,
     "stock": 86,
     "location": "A-01",
@@ -40,7 +40,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "sku": "WW-BJ-002",
     "ip": "鸣潮",
     "role": "守岸人",
-    "category": "头像吧唧",
+    "category": "吧唧",
     "price": 18,
     "stock": 12,
     "location": "A-01",
@@ -55,7 +55,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "sku": "WW-BJ-003",
     "ip": "鸣潮",
     "role": "椿",
-    "category": "特殊吧唧",
+    "category": "吧唧",
     "price": 32,
     "stock": 0,
     "location": "A-01",
@@ -70,7 +70,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "sku": "WW-BJ-004",
     "ip": "鸣潮",
     "role": "长离",
-    "category": "特殊吧唧",
+    "category": "吧唧",
     "price": 28,
     "stock": 33,
     "location": "A-01",
@@ -93,7 +93,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "note": "含底座，附赠角色卡",
     "createdAt": "2026-12-19T16:07:14.002Z",
     "updatedAt": "2026-12-24T06:07:14.002Z",
-    "series": "深空映像系列"
+    "series": "深空映像"
   },
   {
     "id": "seed-06",
@@ -108,7 +108,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "note": "",
     "createdAt": "2026-12-19T22:07:14.002Z",
     "updatedAt": "2026-12-24T05:07:14.002Z",
-    "series": "深空映像系列"
+    "series": "深空映像"
   },
   {
     "id": "seed-07",
@@ -123,7 +123,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "note": "",
     "createdAt": "2026-12-20T04:07:14.002Z",
     "updatedAt": "2026-12-24T04:07:14.002Z",
-    "series": "深空映像系列"
+    "series": "深空映像"
   },
   {
     "id": "seed-08",

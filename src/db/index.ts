@@ -23,7 +23,7 @@ export const db = drizzle(sqlite)
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
 
-/** 当前品类树：吧唧、亚克力是一级父类；商品只关联末级子类 */
+/** 当前品类：吧唧为通用徽章品类，亚克力下挂立牌/摆件，工卡、套组为独立品类 */
 const DEFAULT_CATEGORIES: Array<{
   code: string
   name: string
@@ -31,17 +31,17 @@ const DEFAULT_CATEGORIES: Array<{
   sortOrder: number
 }> = [
   { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
-  { code: 'avatar-badge', name: '头像吧唧', parentCode: 'badge', sortOrder: 2 },
-  { code: 'badge-special', name: '特殊吧唧', parentCode: 'badge', sortOrder: 3 },
-  { code: 'acrylic', name: '亚克力', parentCode: null, sortOrder: 4 },
-  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: 'acrylic', sortOrder: 5 },
-  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: 'acrylic', sortOrder: 6 },
-  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 7 },
-  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 8 }
+  { code: 'acrylic', name: '亚克力', parentCode: null, sortOrder: 2 },
+  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: 'acrylic', sortOrder: 3 },
+  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: 'acrylic', sortOrder: 4 },
+  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 5 },
+  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 6 }
 ]
 
 /** 已经被新品类替换掉的旧默认品类 code（只清理没被商品引用的） */
 const OBSOLETE_CATEGORY_CODES = [
+  'avatar-badge',
+  'badge-special',
   'badge-team',
   'acrylic-charm',
   'color-paper',
@@ -60,7 +60,7 @@ const DEFAULT_SERIES: Array<{
   sortOrder: number
 }> = [
   { code: 'WW-RESONATOR', name: '共鸣者主题系列', kind: 'normal', sortOrder: 1 },
-  { code: 'WW-DEEP-SPACE', name: '深空映像系列', kind: 'normal', sortOrder: 2 },
+  { code: 'WW-DEEP-SPACE', name: '深空映像', kind: 'normal', sortOrder: 2 },
   { code: 'WW-SKY-FREQ', name: '澄空漫频主题系列', kind: 'normal', sortOrder: 3 },
   { code: 'WW-FOREST', name: '森林之中系列', kind: 'normal', sortOrder: 4 },
   { code: 'WW-SHADOW', name: '于影中启明的决心系列', kind: 'normal', sortOrder: 5 },
@@ -68,7 +68,9 @@ const DEFAULT_SERIES: Array<{
   { code: 'WW-ECLIPSE', name: '蚀光守辰主题快闪', kind: 'event', sortOrder: 7 },
   { code: 'WW-X-SANRIO', name: '鸣潮 × 三丽鸥联动系列', kind: 'collab', partnerName: '三丽鸥', sortOrder: 8 },
   { code: 'WW-X-LAWSON', name: '鸣潮 × 罗森联动系列', kind: 'collab', partnerName: '罗森', sortOrder: 9 },
-  { code: 'WW-X-KFC', name: '鸣潮 × KFC 联动系列', kind: 'collab', partnerName: 'KFC', sortOrder: 10 }
+  { code: 'WW-X-KFC', name: '鸣潮 × KFC 联动系列', kind: 'collab', partnerName: 'KFC', sortOrder: 10 },
+  { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', kind: 'normal', sortOrder: 11 },
+  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', kind: 'normal', sortOrder: 12 }
 ]
 
 const createUsersTableSql = `
@@ -218,6 +220,22 @@ function pruneObsoleteCategories() {
     .run(...OBSOLETE_CATEGORY_CODES)
 }
 
+/** 把历史上挂在「头像吧唧 / 特殊吧唧」下的商品统一归到通用「吧唧」品类 */
+function migrateLegacyBadgeCategories() {
+  const target = sqlite
+    .prepare("SELECT id FROM categories WHERE code = 'badge'")
+    .get() as { id: number } | undefined
+  if (!target) return
+  const oldRows = sqlite
+    .prepare("SELECT id FROM categories WHERE code IN ('avatar-badge', 'badge-special')")
+    .all() as Array<{ id: number }>
+  if (oldRows.length === 0) return
+  const move = sqlite.prepare('UPDATE inventory_items SET category_id = ? WHERE category_id = ?')
+  sqlite.transaction(() => {
+    for (const row of oldRows) move.run(target.id, row.id)
+  })()
+}
+
 function getCategoryIdByName(name: string): number {
   const row = sqlite
     .prepare('SELECT id FROM categories WHERE name = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1')
@@ -244,13 +262,20 @@ function getOrCreateLegacyCategoryId(name: string): number {
 function ensureDefaultSeries() {
   const lingchaoId = getIpIdByName('鸣潮')
   const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
+  const update = sqlite.prepare(
+    'UPDATE series SET name = ?, kind = ?, partner_name = ?, sort_order = ?, is_active = 1 WHERE id = ?'
+  )
   const insert = sqlite.prepare(`
     INSERT INTO series (ip_id, name, code, kind, partner_name, release_date, sort_order, is_active, created_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?)
   `)
   const now = new Date().toISOString()
   for (const item of DEFAULT_SERIES) {
-    if (selectByCode.get(item.code)) continue
+    const existing = selectByCode.get(item.code) as { id: number } | undefined
+    if (existing) {
+      update.run(item.name, item.kind, item.partnerName ?? null, item.sortOrder, existing.id)
+      continue
+    }
     insert.run(lingchaoId, item.name, item.code, item.kind, item.partnerName ?? null, item.sortOrder, now)
   }
 }
@@ -488,6 +513,7 @@ export function initDatabase() {
   ensureDefaultCategories()
   ensureDefaultSeries()
   migrateInventorySchemaIfNeeded()
+  migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
   sqlite.exec(createInventoryItemCharactersTableSql)
   ensureCharactersVersionColumn()

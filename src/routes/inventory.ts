@@ -76,10 +76,11 @@ function baseQuery() {
 }
 
 /**
- * 把角色关联拼成 `role` 文本，并用「品类 · 角色」作为接口返回的 name。
+ * 把角色关联拼成 `role` 文本，并用「系列 · 品类 · 角色」作为接口返回的 name；
+ * 没有关联系列时退回「品类 · 角色」。
  * name 不再存数据库，改了品类或角色时自动跟着变。
  */
-function attachRoles<T extends { id: number; category: string }>(rows: T[]) {
+function attachRoles<T extends { id: number; category: string; series: string | null }>(rows: T[]) {
   const map = new Map<number, string[]>()
   if (rows.length > 0) {
     const ids = rows.map((row) => row.id)
@@ -102,7 +103,8 @@ function attachRoles<T extends { id: number; category: string }>(rows: T[]) {
   }
   return rows.map((row) => {
     const role = (map.get(row.id) ?? []).join(' / ')
-    return { ...row, role, name: role ? `${row.category} · ${role}` : row.category }
+    const parts = [row.series, row.category, role].filter(Boolean)
+    return { ...row, role, name: parts.join(' · ') }
   })
 }
 
