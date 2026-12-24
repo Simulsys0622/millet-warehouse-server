@@ -69,7 +69,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | POST   | `/api/auth/logout`           | 退出（语义接口，前端清 token）         |
 | GET    | `/api/user/info`             | 当前用户信息（需登录）                 |
 | GET    | `/api/ips`                   | IP / 作品字典（需登录）                |
-| GET    | `/api/categories`            | 品类树平铺列表（含 parentId）          |
+| GET    | `/api/categories`            | 品类列表（当前 6 个扁平品类）          |
 | GET    | `/api/series`                | 系列 / 主题 / 联动列表                 |
 | GET    | `/api/characters`            | 角色字典                               |
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
@@ -89,7 +89,8 @@ pnpm start      # 运行编译后的 dist/index.js
 - `inventory_items` 通过 `ip_id`、`category_id`、`series_id` 关联字典表；接口返回时会 JOIN 出 `ip` / `category` / `series` 名称并聚合出 `role` 文本，仍兼容前端 `InventoryItem` 字段（价格目前为 REAL 元）。
 - `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, name, image_url, price, stock, location, status, note, created_at, updated_at`。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
-- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 预置了「吧唧 → 入队吧唧 / 特殊吧唧」等 10 条品类；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
+- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前 6 个品类：头像吧唧、特殊吧唧、工卡、亚克力立牌、套组、亚克力摆件；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
+- 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动或手动点「重置示例数据」时才写入示例数据。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
 - `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色。
 - 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 传品类名称（一级或二级均可），`seriesId` 为可选。

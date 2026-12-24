@@ -23,23 +23,30 @@ export const db = drizzle(sqlite)
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
 
-/** 初始品类树：parentCode 为空是一级品类，有值是二级品类 */
+/** 当前品类：扁平一层，保留 parentCode 字段以兼容后续扩展二级品类 */
 const DEFAULT_CATEGORIES: Array<{
   code: string
   name: string
   parentCode: string | null
   sortOrder: number
 }> = [
-  { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
-  { code: 'badge-team', name: '入队吧唧', parentCode: 'badge', sortOrder: 2 },
-  { code: 'badge-special', name: '特殊吧唧', parentCode: 'badge', sortOrder: 3 },
+  { code: 'badge', name: '头像吧唧', parentCode: null, sortOrder: 1 },
+  { code: 'badge-special', name: '特殊吧唧', parentCode: null, sortOrder: 2 },
+  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 3 },
   { code: 'acrylic-standee', name: '亚克力立牌', parentCode: null, sortOrder: 4 },
-  { code: 'acrylic-charm', name: '亚克力挂件', parentCode: null, sortOrder: 5 },
-  { code: 'color-paper', name: '色纸', parentCode: null, sortOrder: 6 },
-  { code: 'plush-doll', name: '毛绒玩偶', parentCode: null, sortOrder: 7 },
-  { code: 'figure', name: '手办模型', parentCode: null, sortOrder: 8 },
-  { code: 'cards', name: '收藏卡牌', parentCode: null, sortOrder: 9 },
-  { code: 'stationery', name: '文具周边', parentCode: null, sortOrder: 10 }
+  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 5 },
+  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: null, sortOrder: 6 }
+]
+
+/** 已经被新品类替换掉的旧默认品类 code（只清理没被商品引用的） */
+const OBSOLETE_CATEGORY_CODES = [
+  'badge-team',
+  'acrylic-charm',
+  'color-paper',
+  'plush-doll',
+  'figure',
+  'cards',
+  'stationery'
 ]
 
 /** 初始系列种子（示例数据；仅鸣潮） */
@@ -181,20 +188,34 @@ function getIpIdByName(name: string): number {
 function ensureDefaultCategories() {
   const now = new Date().toISOString()
   const selectByCode = sqlite.prepare('SELECT id FROM categories WHERE code = ?')
+  const update = sqlite.prepare(
+    'UPDATE categories SET parent_id = ?, name = ?, sort_order = ?, is_active = 1 WHERE id = ?'
+  )
   const insert = sqlite.prepare(
     'INSERT INTO categories (parent_id, name, code, sort_order, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
   )
   const ids = new Map<string, number>()
   for (const item of DEFAULT_CATEGORIES) {
+    const parentId = item.parentCode ? (ids.get(item.parentCode) ?? null) : null
     const existing = selectByCode.get(item.code) as { id: number } | undefined
     if (existing) {
+      update.run(parentId, item.name, item.sortOrder, existing.id)
       ids.set(item.code, existing.id)
       continue
     }
-    const parentId = item.parentCode ? (ids.get(item.parentCode) ?? null) : null
     const result = insert.run(parentId, item.name, item.code, item.sortOrder, now)
     ids.set(item.code, Number(result.lastInsertRowid))
   }
+}
+
+/** 清理不再使用的旧默认品类；如果还有旧商品引用它们则保留，避免破坏外键 */
+function pruneObsoleteCategories() {
+  const placeholders = OBSOLETE_CATEGORY_CODES.map(() => '?').join(', ')
+  sqlite
+    .prepare(
+      `DELETE FROM categories WHERE code IN (${placeholders}) AND id NOT IN (SELECT DISTINCT category_id FROM inventory_items)`
+    )
+    .run(...OBSOLETE_CATEGORY_CODES)
 }
 
 function getCategoryIdByName(name: string): number {
@@ -446,6 +467,9 @@ function insertSeedInventoryWithCharacters() {
 
 /** 建表 + 数据迁移 + 首次启动时写入演示账号、字典和 23 条《鸣潮》示例库存 */
 export function initDatabase() {
+  const hadInventoryTable =
+    sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'").get() !==
+    undefined
   sqlite.exec(createUsersTableSql)
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
@@ -455,15 +479,14 @@ export function initDatabase() {
   ensureDefaultCategories()
   ensureDefaultSeries()
   migrateInventorySchemaIfNeeded()
+  pruneObsoleteCategories()
   sqlite.exec(createInventoryItemCharactersTableSql)
   ensureCharactersVersionColumn()
   ensureDefaultCharacters()
   seedUsers()
 
-  const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM inventory_items').get() as {
-    count: number
-  }
-  if (count === 0) insertSeedInventoryWithCharacters()
+  // 只有全新数据库才写入示例库存；用户清空库存后重启不会自动把示例数据灌回来
+  if (!hadInventoryTable) insertSeedInventoryWithCharacters()
 }
 
 /** 恢复为初始的 23 条《鸣潮》示例库存（保留用户账号；IP / 品类 / 系列 / 角色字典也恢复默认） */
