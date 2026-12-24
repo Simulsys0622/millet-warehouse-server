@@ -74,13 +74,13 @@ pnpm start      # 运行编译后的 dist/index.js
 | GET    | `/api/characters`            | 角色字典                               |
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
-| POST   | `/api/inventory`             | 新增商品，SKU 唯一                     |
-| PUT    | `/api/inventory/:id`         | 修改商品，SKU 唯一                     |
+| POST   | `/api/inventory`             | 新增商品（自动生成 SKU、自动分配库位）  |
+| PUT    | `/api/inventory/:id`         | 修改商品（保留原 SKU）                  |
 | POST   | `/api/inventory/:id/stock-in` | 快捷入库：传 `quantity`，库存直接累加 |
 | DELETE | `/api/inventory/:id`         | 删除商品                               |
 | POST   | `/api/inventory/reset-demo`  | 重置 23 条示例库存（R_SUPER / R_ADMIN） |
 
-未登录返回 HTTP 401，参数错误返回 400，SKU 冲突返回 409，不存在返回 404；错误响应同样是 `{ code, msg, data: null }`，`msg` 是可直接展示的中文提示。
+未登录返回 HTTP 401，参数错误返回 400，不存在返回 404；错误响应同样是 `{ code, msg, data: null }`，`msg` 是可直接展示的中文提示。
 
 ## 数据与备份
 
@@ -93,7 +93,8 @@ pnpm start      # 运行编译后的 dist/index.js
 - 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动或手动点「重置示例数据」时才写入示例数据。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
 - `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色。
-- 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 传品类名称（一级或二级均可），`seriesId` 为可选。
+- 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 必须传末级子类名称，`seriesId` 为可选。
+- 新增商品**不需要传 `sku` 和 `location`**：SKU 由后端自动生成（`MW-` 开头），存放库位按品类自动判断（头像吧唧/特殊吧唧 → A-01，亚克力立牌 → B-02，亚克力摆件 → C-03，工卡 → D-01，套组 → E-01）。编辑商品时保留原 SKU；改了品类才重新自动分配库位。
 - 每日备份示例（任选其一）：
   - 用 sqlite3 命令行：`sqlite3 data/millet-warehouse.db ".backup 'backup/millet-$(date +%F).db'"`
   - 停服或低峰时复制 `millet-warehouse.db`、`.db-wal`、`.db-shm`
