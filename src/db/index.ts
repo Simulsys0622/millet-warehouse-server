@@ -4,7 +4,6 @@ import Database from 'better-sqlite3'
 import bcrypt from 'bcryptjs'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { env } from '../env.js'
-import { inventoryItems } from './schema.js'
 import { seedInventory } from './seed-inventory.js'
 
 fs.mkdirSync(path.dirname(env.databasePath), { recursive: true })
@@ -19,9 +18,48 @@ sqlite.pragma('busy_timeout = 5000')
 
 export const db = drizzle(sqlite)
 
-/** 初始 IP 字典：后续要加新 IP，在「新增商品」里输入新 IP 名称即可自动建档，也可以直接往 ips 表加一行 */
+/** 初始 IP 字典：后续要加新 IP，在「新增商品」里输入新 IP 名称即可自动建档 */
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
+
+/** 初始品类树：parentCode 为空是一级品类，有值是二级品类 */
+const DEFAULT_CATEGORIES: Array<{
+  code: string
+  name: string
+  parentCode: string | null
+  sortOrder: number
+}> = [
+  { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
+  { code: 'badge-team', name: '入队吧唧', parentCode: 'badge', sortOrder: 2 },
+  { code: 'badge-special', name: '特殊吧唧', parentCode: 'badge', sortOrder: 3 },
+  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: null, sortOrder: 4 },
+  { code: 'acrylic-charm', name: '亚克力挂件', parentCode: null, sortOrder: 5 },
+  { code: 'color-paper', name: '色纸', parentCode: null, sortOrder: 6 },
+  { code: 'plush-doll', name: '毛绒玩偶', parentCode: null, sortOrder: 7 },
+  { code: 'figure', name: '手办模型', parentCode: null, sortOrder: 8 },
+  { code: 'cards', name: '收藏卡牌', parentCode: null, sortOrder: 9 },
+  { code: 'stationery', name: '文具周边', parentCode: null, sortOrder: 10 }
+]
+
+/** 初始系列种子（示例数据；仅鸣潮） */
+const DEFAULT_SERIES: Array<{
+  code: string
+  name: string
+  kind: 'normal' | 'collab' | 'limited' | 'event'
+  partnerName?: string
+  sortOrder: number
+}> = [
+  { code: 'WW-RESONATOR', name: '共鸣者主题系列', kind: 'normal', sortOrder: 1 },
+  { code: 'WW-DEEP-SPACE', name: '深空映像系列', kind: 'normal', sortOrder: 2 },
+  { code: 'WW-SKY-FREQ', name: '澄空漫频主题系列', kind: 'normal', sortOrder: 3 },
+  { code: 'WW-FOREST', name: '森林之中系列', kind: 'normal', sortOrder: 4 },
+  { code: 'WW-SHADOW', name: '于影中启明的决心系列', kind: 'normal', sortOrder: 5 },
+  { code: 'WW-SPRING', name: '春潮新晖系列', kind: 'limited', sortOrder: 6 },
+  { code: 'WW-ECLIPSE', name: '蚀光守辰主题快闪', kind: 'event', sortOrder: 7 },
+  { code: 'WW-X-SANRIO', name: '鸣潮 × 三丽鸥联动系列', kind: 'collab', partnerName: '三丽鸥', sortOrder: 8 },
+  { code: 'WW-X-LAWSON', name: '鸣潮 × 罗森联动系列', kind: 'collab', partnerName: '罗森', sortOrder: 9 },
+  { code: 'WW-X-KFC', name: '鸣潮 × KFC 联动系列', kind: 'collab', partnerName: 'KFC', sortOrder: 10 }
+]
 
 const createUsersTableSql = `
 CREATE TABLE IF NOT EXISTS users (
@@ -32,36 +70,80 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'R_USER',
   created_at TEXT NOT NULL
-);
-`
+);`
 
 const createIpsTableSql = `
 CREATE TABLE IF NOT EXISTS ips (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   created_at TEXT NOT NULL
+);`
+
+const createCategoriesTableSql = `
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id INTEGER REFERENCES categories(id),
+  name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);`
+
+const createCharactersTableSql = `
+CREATE TABLE IF NOT EXISTS characters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip_id INTEGER NOT NULL REFERENCES ips(id),
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
 );
-`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_ip_name ON characters(ip_id, name);`
+
+const createSeriesTableSql = `
+CREATE TABLE IF NOT EXISTS series (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip_id INTEGER NOT NULL REFERENCES ips(id),
+  name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'normal',
+  partner_name TEXT,
+  release_date TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);`
 
 const createInventoryTableSql = (tableName = 'inventory_items') => `
 CREATE TABLE IF NOT EXISTS ${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ip_id INTEGER NOT NULL REFERENCES ips(id),
+  category_id INTEGER NOT NULL REFERENCES categories(id),
+  series_id INTEGER REFERENCES series(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   name TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT '',
-  category TEXT NOT NULL,
   spec TEXT NOT NULL,
   price REAL NOT NULL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
   safety_stock INTEGER NOT NULL DEFAULT 0,
   location TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'on_sale',
+  version TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);`
+
+const createInventoryItemCharactersTableSql = `
+CREATE TABLE IF NOT EXISTS inventory_item_characters (
+  inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+  character_id INTEGER NOT NULL REFERENCES characters(id),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (inventory_item_id, character_id)
 );
-`
+CREATE INDEX IF NOT EXISTS idx_item_characters_character ON inventory_item_characters(character_id);`
 
 type SqliteColumn = { name: string; type: string }
 
@@ -96,70 +178,167 @@ function getIpIdByName(name: string): number {
   return row.id
 }
 
+function ensureDefaultCategories() {
+  const now = new Date().toISOString()
+  const selectByCode = sqlite.prepare('SELECT id FROM categories WHERE code = ?')
+  const insert = sqlite.prepare(
+    'INSERT INTO categories (parent_id, name, code, sort_order, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
+  )
+  const ids = new Map<string, number>()
+  for (const item of DEFAULT_CATEGORIES) {
+    const existing = selectByCode.get(item.code) as { id: number } | undefined
+    if (existing) {
+      ids.set(item.code, existing.id)
+      continue
+    }
+    const parentId = item.parentCode ? (ids.get(item.parentCode) ?? null) : null
+    const result = insert.run(parentId, item.name, item.code, item.sortOrder, now)
+    ids.set(item.code, Number(result.lastInsertRowid))
+  }
+}
+
+function getCategoryIdByName(name: string): number {
+  const row = sqlite
+    .prepare('SELECT id FROM categories WHERE name = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1')
+    .get(name) as { id: number } | undefined
+  if (!row) throw new Error(`未找到品类：${name}`)
+  return row.id
+}
+
+/** 旧版 inventory_items.category 里是文本；不在预置品类里就自动补一条一级品类 */
+function getOrCreateLegacyCategoryId(name: string): number {
+  const existing = sqlite
+    .prepare('SELECT id FROM categories WHERE name = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1')
+    .get(name) as { id: number } | undefined
+  if (existing) return existing.id
+  const code = `legacy-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const result = sqlite
+    .prepare(
+      'INSERT INTO categories (parent_id, name, code, sort_order, is_active, created_at) VALUES (NULL, ?, ?, 99, 1, ?)'
+    )
+    .run(name, code, new Date().toISOString())
+  return Number(result.lastInsertRowid)
+}
+
+function ensureDefaultSeries() {
+  const lingchaoId = getIpIdByName('鸣潮')
+  const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
+  const insert = sqlite.prepare(`
+    INSERT INTO series (ip_id, name, code, kind, partner_name, release_date, sort_order, is_active, created_at)
+    VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?)
+  `)
+  const now = new Date().toISOString()
+  for (const item of DEFAULT_SERIES) {
+    if (selectByCode.get(item.code)) continue
+    insert.run(lingchaoId, item.name, item.code, item.kind, item.partnerName ?? null, item.sortOrder, now)
+  }
+}
+
+function getSeriesIdByName(name: string, ipId: number): number | null {
+  if (!name) return null
+  const row = sqlite
+    .prepare('SELECT id FROM series WHERE name = ? AND ip_id = ?')
+    .get(name, ipId) as { id: number } | undefined
+  if (!row) throw new Error(`未找到系列：${name}`)
+  return row.id
+}
+
+function getOrCreateCharacterId(ipId: number, name: string): number {
+  const existing = sqlite
+    .prepare('SELECT id FROM characters WHERE ip_id = ? AND name = ?')
+    .get(ipId, name) as { id: number } | undefined
+  if (existing) return existing.id
+  const result = sqlite
+    .prepare(
+      'INSERT INTO characters (ip_id, name, sort_order, is_active, created_at) VALUES (?, ?, 0, 1, ?)'
+    )
+    .run(ipId, name, new Date().toISOString())
+  return Number(result.lastInsertRowid)
+}
+
+/**
+ * 同步一个商品的角色关联：
+ * roleText 支持「今汐 / 守岸人 / 椿」这种用斜杠、顿号、逗号分隔的字符串；
+ * 不存在的角色自动加入 characters 字典。
+ */
+export function syncItemCharacters(itemId: number, ipId: number, roleText: string) {
+  sqlite.prepare('DELETE FROM inventory_item_characters WHERE inventory_item_id = ?').run(itemId)
+  const names = roleText
+    .split(/[\/、,，]/)
+    .map((name) => name.trim())
+    .filter(Boolean)
+  const insertLink = sqlite.prepare(
+    'INSERT OR IGNORE INTO inventory_item_characters (inventory_item_id, character_id, is_primary, sort_order) VALUES (?, ?, ?, ?)'
+  )
+  names.forEach((name, index) => {
+    const characterId = getOrCreateCharacterId(ipId, name)
+    insertLink.run(itemId, characterId, index === 0 ? 1 : 0, index)
+  })
+}
+
 /**
  * 迁移旧版 inventory_items：
- * 1) 旧版 id 是 TEXT（seed-xx / UUID），新表统一为 INTEGER PRIMARY KEY AUTOINCREMENT
- * 2) 旧版 ip 是 TEXT，新表用 ip_id 外键关联 ips.id
- * 迁移过程中保留所有业务字段，并把旧的 ip 名称自动写入 ips 字典。
+ * - 旧版 category(TEXT) → category_id(FK categories)
+ * - 旧版 role(TEXT) → inventory_item_characters + characters
+ * - 新增 series_id(FK series) 与 version 字段
+ * 迁移保留所有业务字段与原 rowid 顺序。
  */
-function migrateInventoryTableIfNeeded() {
+function migrateInventorySchemaIfNeeded() {
   const columns = getTableColumns('inventory_items')
   if (columns.length === 0) {
     sqlite.exec(createInventoryTableSql())
+    sqlite.exec(createInventoryItemCharactersTableSql)
     return
   }
 
-  const columnNames = columns.map((column) => column.name)
-  const idColumn = columns.find((column) => column.name === 'id')
-  const needsMigration =
-    !columnNames.includes('ip_id') || (idColumn?.type || '').toUpperCase() !== 'INTEGER'
-  if (!needsMigration) return
+  const names = columns.map((column) => column.name)
+  const normalized =
+    names.includes('category_id') &&
+    names.includes('series_id') &&
+    !names.includes('category') &&
+    !names.includes('role')
+  if (normalized) return
 
   sqlite.transaction(() => {
     const oldRows = sqlite
       .prepare('SELECT rowid AS __rowid, * FROM inventory_items ORDER BY rowid')
       .all() as Array<Record<string, unknown>>
 
-    if (!columnNames.includes('ip_id') && columnNames.includes('ip')) {
-      const insertIp = sqlite.prepare('INSERT OR IGNORE INTO ips (name, created_at) VALUES (?, ?)')
-      const now = new Date().toISOString()
-      for (const row of oldRows) {
-        const ipName = String(row.ip || '').trim() || UNCATEGORIZED_IP
-        insertIp.run(ipName, now)
-      }
-    }
-
     sqlite.exec('ALTER TABLE inventory_items RENAME TO inventory_items_legacy')
     sqlite.exec(createInventoryTableSql())
+    // 必须在重建 inventory_items 之后、写入角色关联之前建好中间表
+    sqlite.exec(createInventoryItemCharactersTableSql)
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, sku, name, role, category, spec, price, stock, safety_stock, location, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, series_id, sku, name, spec, price, stock, safety_stock, location, status, version, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const row of oldRows) {
-      let ipId: number
-      if (row.ip_id) {
-        ipId = Number(row.ip_id)
-      } else {
-        ipId = getOrCreateIpId(String(row.ip || '').trim() || UNCATEGORIZED_IP)
-      }
-      insert.run(
+      const ipId = Number(row.ip_id ?? getOrCreateIpId(String(row.ip ?? '').trim() || UNCATEGORIZED_IP))
+      const categoryId = Number(
+        row.category_id ??
+          getOrCreateLegacyCategoryId(String(row.category ?? '').trim() || '未分类')
+      )
+      const seriesId = row.series_id == null ? null : Number(row.series_id)
+      const result = insert.run(
         ipId,
+        categoryId,
+        seriesId,
         row.sku,
         row.name,
-        row.role ?? '',
-        row.category,
         row.spec,
         row.price,
         row.stock,
         row.safety_stock,
         row.location,
         row.status,
+        row.version ?? '',
         row.note ?? '',
         row.created_at,
         row.updated_at
       )
+      syncItemCharacters(Number(result.lastInsertRowid), ipId, String(row.role ?? ''))
     }
     sqlite.exec('DROP TABLE inventory_items_legacy')
   })()
@@ -190,41 +369,74 @@ function seedUsers() {
   run()
 }
 
-/** 种子数据的 ip 是名称，插入 inventory_items 时转换为 ip_id；同时去掉旧版 TEXT id */
-function seedInventoryRows() {
-  return seedInventory.map((item) => {
-    const { id: _legacyId, ip, ...row } = item
-    return { ...row, ipId: getIpIdByName(ip) }
-  })
+/** 写入 23 条示例库存，并同步角色关联 */
+function insertSeedInventoryWithCharacters() {
+  const insert = sqlite.prepare(`
+    INSERT INTO inventory_items
+      (ip_id, category_id, series_id, sku, name, spec, price, stock, safety_stock, location, status, version, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+  `)
+  for (const item of seedInventory) {
+    const ipId = getIpIdByName(item.ip)
+    const categoryId = getCategoryIdByName(item.category)
+    const seriesId = getSeriesIdByName(item.series, ipId)
+    const result = insert.run(
+      ipId,
+      categoryId,
+      seriesId,
+      item.sku,
+      item.name,
+      item.spec,
+      item.price,
+      item.stock,
+      item.safetyStock,
+      item.location,
+      item.status,
+      item.note,
+      item.createdAt,
+      item.updatedAt
+    )
+    syncItemCharacters(Number(result.lastInsertRowid), ipId, item.role)
+  }
 }
 
-function insertSeedInventory() {
-  db.insert(inventoryItems).values(seedInventoryRows()).run()
-}
-
-/** 建表 + 数据迁移 + 首次启动时写入演示账号和 23 条《鸣潮》示例库存 */
+/** 建表 + 数据迁移 + 首次启动时写入演示账号、字典和 23 条《鸣潮》示例库存 */
 export function initDatabase() {
   sqlite.exec(createUsersTableSql)
   sqlite.exec(createIpsTableSql)
+  sqlite.exec(createCategoriesTableSql)
+  sqlite.exec(createCharactersTableSql)
+  sqlite.exec(createSeriesTableSql)
   seedDefaultIps()
-  migrateInventoryTableIfNeeded()
+  ensureDefaultCategories()
+  ensureDefaultSeries()
+  migrateInventorySchemaIfNeeded()
+  sqlite.exec(createInventoryItemCharactersTableSql)
   seedUsers()
 
   const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM inventory_items').get() as {
     count: number
   }
-  if (count === 0) insertSeedInventory()
+  if (count === 0) insertSeedInventoryWithCharacters()
 }
 
-/** 恢复为初始的 23 条《鸣潮》示例库存（保留用户账号，IP 字典恢复为默认） */
+/** 恢复为初始的 23 条《鸣潮》示例库存（保留用户账号；IP / 品类 / 系列 / 角色字典也恢复默认） */
 export function resetInventoryToSeed() {
-  db.transaction((tx) => {
-    tx.delete(inventoryItems).run()
-    sqlite.exec("DELETE FROM sqlite_sequence WHERE name IN ('inventory_items', 'ips')")
+  sqlite.transaction(() => {
+    sqlite.exec('DELETE FROM inventory_item_characters')
+    sqlite.exec('DELETE FROM inventory_items')
+    sqlite.exec('DELETE FROM characters')
+    sqlite.exec('DELETE FROM series')
+    sqlite.exec('DELETE FROM categories')
     sqlite.exec('DELETE FROM ips')
+    sqlite.exec(
+      "DELETE FROM sqlite_sequence WHERE name IN ('inventory_items', 'characters', 'series', 'categories', 'ips')"
+    )
     seedDefaultIps()
-    tx.insert(inventoryItems).values(seedInventoryRows()).run()
-  })
+    ensureDefaultCategories()
+    ensureDefaultSeries()
+    insertSeedInventoryWithCharacters()
+  })()
 }
 
 export function closeDatabase() {

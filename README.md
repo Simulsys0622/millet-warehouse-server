@@ -69,6 +69,9 @@ pnpm start      # 运行编译后的 dist/index.js
 | POST   | `/api/auth/logout`           | 退出（语义接口，前端清 token）         |
 | GET    | `/api/user/info`             | 当前用户信息（需登录）                 |
 | GET    | `/api/ips`                   | IP / 作品字典（需登录）                |
+| GET    | `/api/categories`            | 品类树平铺列表（含 parentId）          |
+| GET    | `/api/series`                | 系列 / 主题 / 联动列表                 |
+| GET    | `/api/characters`            | 角色字典                               |
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
 | POST   | `/api/inventory`             | 新增商品，SKU 唯一                     |
@@ -81,8 +84,11 @@ pnpm start      # 运行编译后的 dist/index.js
 ## 数据与备份
 
 - 数据库文件：`data/millet-warehouse.db`，SQLite 已开启 `journal_mode=WAL`、`busy_timeout=5000`。
-- 已建立三张表：`users`、`ips`、`inventory_items`。`inventory_items.ip_id` 为外键，关联 `ips.id`；接口返回时会 JOIN 出 `ip` 名称，字段仍与前端 `InventoryItem` 保持一致（价格目前为 REAL 元）。
-- 初始 `ips` 为「鸣潮」「明日方舟」；`inventory_items` 默认的 23 条示例数据全部是《鸣潮》周边。新增商品时如果填写了不存在的 IP 名称，后端会自动往 `ips` 表新增一条记录，后续加《明日方舟》商品时直接在表单里选择或输入即可。
+- 当前 7 张业务表：`users`、`ips`、`categories`（`parent_id` 自关联）、`characters`、`series`、`inventory_items`、`inventory_item_characters`（商品-角色多对多）。
+- `inventory_items` 通过 `ip_id`、`category_id`、`series_id` 关联字典表；接口返回时会 JOIN 出 `ip` / `category` / `series` 名称并聚合出 `role` 文本，仍兼容前端 `InventoryItem` 字段（价格目前为 REAL 元）。
+- 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 预置了「吧唧 → 入队吧唧 / 特殊吧唧」等 10 条品类；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
+- `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色（今汐、守岸人、椿等 11 个）。
+- 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 传品类名称（一级或二级均可），`seriesId` 为可选。
 - 每日备份示例（任选其一）：
   - 用 sqlite3 命令行：`sqlite3 data/millet-warehouse.db ".backup 'backup/millet-$(date +%F).db'"`
   - 停服或低峰时复制 `millet-warehouse.db`、`.db-wal`、`.db-shm`

@@ -1,14 +1,16 @@
 /**
- * 库存示例数据：目前全部为《鸣潮》周边（由前端演示数据调整而来）
- * 字段命名与前端 InventoryItem 保持一致；ip 为 IP 作品名称，入库时会映射到 ips 表
+ * 库存示例数据：目前全部为《鸣潮》周边
+ * ip / category / series 为名称（入库时分别映射到 ips / categories / series 表）
+ * role 为角色名称字符串（入库时拆分写入 characters 与 inventory_item_characters）
  */
 export interface SeedInventoryItem {
   id: string
   sku: string
   name: string
   ip: string
-  role: string
   category: string
+  series: string
+  role: string
   spec: string
   price: number
   stock: number
@@ -36,7 +38,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "岁主主题套组，含 3 枚徽章",
     "createdAt": "2026-12-18T16:07:14.002Z",
-    "updatedAt": "2026-12-24T10:07:14.002Z"
+    "updatedAt": "2026-12-24T10:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-02",
@@ -53,7 +56,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "补货重点，展会前需备足",
     "createdAt": "2026-12-18T22:07:14.002Z",
-    "updatedAt": "2026-12-24T09:07:14.002Z"
+    "updatedAt": "2026-12-24T09:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-03",
@@ -70,7 +74,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "限定款，等待下一批到货",
     "createdAt": "2026-12-19T04:07:14.002Z",
-    "updatedAt": "2026-12-24T08:07:14.002Z"
+    "updatedAt": "2026-12-24T08:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-04",
@@ -87,7 +92,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-19T10:07:14.002Z",
-    "updatedAt": "2026-12-24T07:07:14.002Z"
+    "updatedAt": "2026-12-24T07:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-05",
@@ -104,7 +110,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "含底座，附赠角色卡",
     "createdAt": "2026-12-19T16:07:14.002Z",
-    "updatedAt": "2026-12-24T06:07:14.002Z"
+    "updatedAt": "2026-12-24T06:07:14.002Z",
+    "series": "深空映像系列"
   },
   {
     "id": "seed-06",
@@ -121,7 +128,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-19T22:07:14.002Z",
-    "updatedAt": "2026-12-24T05:07:14.002Z"
+    "updatedAt": "2026-12-24T05:07:14.002Z",
+    "series": "深空映像系列"
   },
   {
     "id": "seed-07",
@@ -138,7 +146,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-20T04:07:14.002Z",
-    "updatedAt": "2026-12-24T04:07:14.002Z"
+    "updatedAt": "2026-12-24T04:07:14.002Z",
+    "series": "深空映像系列"
   },
   {
     "id": "seed-08",
@@ -155,7 +164,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "人气款，出货快",
     "createdAt": "2026-12-20T10:07:14.002Z",
-    "updatedAt": "2026-12-24T03:07:14.002Z"
+    "updatedAt": "2026-12-24T03:07:14.002Z",
+    "series": "森林之中系列"
   },
   {
     "id": "seed-09",
@@ -172,7 +182,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-20T16:07:14.002Z",
-    "updatedAt": "2026-12-24T02:07:14.002Z"
+    "updatedAt": "2026-12-24T02:07:14.002Z",
+    "series": "森林之中系列"
   },
   {
     "id": "seed-10",
@@ -189,7 +200,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-20T22:07:14.002Z",
-    "updatedAt": "2026-12-24T01:07:14.002Z"
+    "updatedAt": "2026-12-24T01:07:14.002Z",
+    "series": "森林之中系列"
   },
   {
     "id": "seed-11",
@@ -206,7 +218,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-21T04:07:14.002Z",
-    "updatedAt": "2026-12-24T00:07:14.002Z"
+    "updatedAt": "2026-12-24T00:07:14.002Z",
+    "series": "澄空漫频主题系列"
   },
   {
     "id": "seed-12",
@@ -223,7 +236,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-21T10:07:14.002Z",
-    "updatedAt": "2026-12-23T23:07:14.002Z"
+    "updatedAt": "2026-12-23T23:07:14.002Z",
+    "series": "澄空漫频主题系列"
   },
   {
     "id": "seed-13",
@@ -240,7 +254,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "off_shelf",
     "note": "旧版已停售，余量清仓中",
     "createdAt": "2026-12-21T16:07:14.002Z",
-    "updatedAt": "2026-12-23T22:07:14.002Z"
+    "updatedAt": "2026-12-23T22:07:14.002Z",
+    "series": "澄空漫频主题系列"
   },
   {
     "id": "seed-14",
@@ -257,7 +272,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-21T22:07:14.002Z",
-    "updatedAt": "2026-12-23T21:07:14.002Z"
+    "updatedAt": "2026-12-23T21:07:14.002Z",
+    "series": "森林之中系列"
   },
   {
     "id": "seed-15",
@@ -274,7 +290,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "补货在途",
     "createdAt": "2026-12-22T04:07:14.002Z",
-    "updatedAt": "2026-12-23T20:07:14.002Z"
+    "updatedAt": "2026-12-23T20:07:14.002Z",
+    "series": "森林之中系列"
   },
   {
     "id": "seed-16",
@@ -291,7 +308,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "原盒未拆封",
     "createdAt": "2026-12-22T10:07:14.002Z",
-    "updatedAt": "2026-12-23T19:07:14.002Z"
+    "updatedAt": "2026-12-23T19:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-17",
@@ -308,7 +326,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "限定版，库存紧张",
     "createdAt": "2026-12-22T16:07:14.002Z",
-    "updatedAt": "2026-12-23T18:07:14.002Z"
+    "updatedAt": "2026-12-23T18:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-18",
@@ -325,7 +344,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "等待补货",
     "createdAt": "2026-12-22T22:07:14.002Z",
-    "updatedAt": "2026-12-23T17:07:14.002Z"
+    "updatedAt": "2026-12-23T17:07:14.002Z",
+    "series": "共鸣者主题系列"
   },
   {
     "id": "seed-19",
@@ -342,7 +362,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "热销盲袋，按盒拆卖",
     "createdAt": "2026-12-23T04:07:14.002Z",
-    "updatedAt": "2026-12-23T16:07:14.002Z"
+    "updatedAt": "2026-12-23T16:07:14.002Z",
+    "series": "于影中启明的决心系列"
   },
   {
     "id": "seed-20",
@@ -359,7 +380,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-23T10:07:14.002Z",
-    "updatedAt": "2026-12-23T15:07:14.002Z"
+    "updatedAt": "2026-12-23T15:07:14.002Z",
+    "series": "于影中启明的决心系列"
   },
   {
     "id": "seed-21",
@@ -376,7 +398,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-23T16:07:14.002Z",
-    "updatedAt": "2026-12-23T14:07:14.002Z"
+    "updatedAt": "2026-12-23T14:07:14.002Z",
+    "series": "澄空漫频主题系列"
   },
   {
     "id": "seed-22",
@@ -393,7 +416,8 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-23T22:07:14.002Z",
-    "updatedAt": "2026-12-23T13:07:14.002Z"
+    "updatedAt": "2026-12-23T13:07:14.002Z",
+    "series": "澄空漫频主题系列"
   },
   {
     "id": "seed-23",
@@ -410,6 +434,7 @@ export const seedInventory: SeedInventoryItem[] = [
     "status": "on_sale",
     "note": "",
     "createdAt": "2026-12-24T04:07:14.002Z",
-    "updatedAt": "2026-12-23T12:07:14.002Z"
+    "updatedAt": "2026-12-23T12:07:14.002Z",
+    "series": "澄空漫频主题系列"
   }
 ]
