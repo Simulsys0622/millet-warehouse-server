@@ -1,5 +1,6 @@
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
+import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
 import fs from 'node:fs'
 import { ZodError } from 'zod'
@@ -8,6 +9,7 @@ import { initDatabase } from './db/index.js'
 import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
 import { inventoryRoutes } from './routes/inventory.js'
+import { uploadRoutes } from './routes/uploads.js'
 import { AppError } from './lib/http.js'
 
 export async function buildApp() {
@@ -19,6 +21,9 @@ export async function buildApp() {
 
   await app.register(cors, {
     origin: env.corsOrigins.length > 0 ? env.corsOrigins : true
+  })
+  await app.register(multipart, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 }
   })
 
   // 注意：错误处理器必须在注册子路由之前设置，子上下文才能继承到
@@ -65,6 +70,7 @@ export async function buildApp() {
   await registerAuth(app)
   await app.register(authRoutes)
   await app.register(inventoryRoutes)
+  await app.register(uploadRoutes)
 
   app.get('/api/health', async () => ({
     code: 200,

@@ -80,6 +80,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | DELETE | `/api/inventory/:id`         | 删除商品                               |
 | POST   | `/api/inventory/reset-demo`  | 重置 23 条示例库存（R_SUPER / R_ADMIN） |
 | GET    | `/api/uploads/*`             | 后端托管的业务文件（商品图片等静态资源） |
+| POST   | `/api/uploads/image`         | 上传商品图片（multipart/form-data，字段名 `file`） |
 
 未登录返回 HTTP 401，参数错误返回 400，不存在返回 404；错误响应同样是 `{ code, msg, data: null }`，`msg` 是可直接展示的中文提示。
 
@@ -89,7 +90,7 @@ pnpm start      # 运行编译后的 dist/index.js
 - 当前 7 张业务表：`users`、`ips`、`categories`（`parent_id` 自关联）、`characters`、`series`、`inventory_items`、`inventory_item_characters`（商品-角色多对多）。
 - `inventory_items` 通过 `ip_id`、`category_id`、`series_id` 关联字典表；接口返回时会 JOIN 出 `ip` / `category` / `series` 名称并聚合出 `role` 文本，仍兼容前端 `InventoryItem` 字段（价格目前为 REAL 元）。
 - `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, name, image_url, price, stock, location, status, note, created_at, updated_at`。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
-- 商品图片不放前端仓库，统一放在后端 `uploads/` 目录（如 `uploads/merch/chisa.webp`）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。走现有 `/api` 代理，不需要额外的 Nginx 规则；备份时记得把 `uploads/` 一起备份。
+- 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
 - 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前是两级品类树：吧唧 → 头像吧唧 / 特殊吧唧，亚克力 → 亚克力立牌 / 亚克力摆件，另有工卡、套组两个独立品类；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
 - 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动或手动点「重置示例数据」时才写入示例数据。
