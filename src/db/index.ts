@@ -137,6 +137,8 @@ export function initDatabase() {
 export function resetInventoryToSeed() {
   db.transaction((tx) => {
     tx.delete(inventoryItems).run()
+    // 重置示例数据时让自增主键重新从 1 开始，保持每次重置后的结果一致
+    sqlite.exec("DELETE FROM sqlite_sequence WHERE name = 'inventory_items'")
     tx.insert(inventoryItems).values(seedInventoryRows()).run()
   })
   return db.select().from(inventoryItems).orderBy(sql`rowid`).all()
