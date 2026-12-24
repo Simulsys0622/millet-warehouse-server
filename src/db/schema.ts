@@ -40,6 +40,8 @@ export const characters = sqliteTable('characters', {
     .notNull()
     .references(() => ips.id),
   name: text('name').notNull(),
+  /** 实装版本：1.0 / 1.1 / ... / 4.0 */
+  version: text('version').notNull().default(''),
   sortOrder: integer('sort_order').notNull().default(0),
   isActive: integer('is_active').notNull().default(1),
   createdAt: text('created_at').notNull()

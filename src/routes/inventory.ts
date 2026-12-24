@@ -169,6 +169,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
         id: characters.id,
         ipId: characters.ipId,
         name: characters.name,
+        version: characters.version,
         sortOrder: characters.sortOrder
       })
       .from(characters)

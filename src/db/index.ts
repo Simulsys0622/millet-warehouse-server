@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { env } from '../env.js'
 import { seedInventory } from './seed-inventory.js'
+import { seedCharacters } from './seed-characters.js'
 
 fs.mkdirSync(path.dirname(env.databasePath), { recursive: true })
 
@@ -95,6 +96,7 @@ CREATE TABLE IF NOT EXISTS characters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   name TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
@@ -231,6 +233,38 @@ function ensureDefaultSeries() {
   for (const item of DEFAULT_SERIES) {
     if (selectByCode.get(item.code)) continue
     insert.run(lingchaoId, item.name, item.code, item.kind, item.partnerName ?? null, item.sortOrder, now)
+  }
+}
+
+/** 旧库的 characters 表可能没有 version 列，自动补列 */
+function ensureCharactersVersionColumn() {
+  const columns = getTableColumns('characters')
+  if (!columns.some((column) => column.name === 'version')) {
+    sqlite.exec("ALTER TABLE characters ADD COLUMN version TEXT NOT NULL DEFAULT ''")
+  }
+}
+
+/**
+ * 写入《鸣潮》1.0–4.0 完整角色名单（63 条，含漂泊者各属性形态）。
+ * 已存在的同名角色只更新 version / sort_order，不会破坏已有的商品角色关联。
+ */
+function ensureDefaultCharacters() {
+  const mochaoId = getIpIdByName('鸣潮')
+  const now = new Date().toISOString()
+  const select = sqlite.prepare('SELECT id FROM characters WHERE ip_id = ? AND name = ?')
+  const update = sqlite.prepare(
+    'UPDATE characters SET version = ?, sort_order = ?, is_active = 1 WHERE id = ?'
+  )
+  const insert = sqlite.prepare(
+    'INSERT INTO characters (ip_id, name, version, sort_order, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
+  )
+  for (const character of seedCharacters) {
+    const existing = select.get(mochaoId, character.name) as { id: number } | undefined
+    if (existing) {
+      update.run(character.version, character.sortOrder, existing.id)
+    } else {
+      insert.run(mochaoId, character.name, character.version, character.sortOrder, now)
+    }
   }
 }
 
@@ -412,6 +446,8 @@ export function initDatabase() {
   ensureDefaultSeries()
   migrateInventorySchemaIfNeeded()
   sqlite.exec(createInventoryItemCharactersTableSql)
+  ensureCharactersVersionColumn()
+  ensureDefaultCharacters()
   seedUsers()
 
   const { count } = sqlite.prepare('SELECT COUNT(*) AS count FROM inventory_items').get() as {
@@ -435,6 +471,7 @@ export function resetInventoryToSeed() {
     seedDefaultIps()
     ensureDefaultCategories()
     ensureDefaultSeries()
+    ensureDefaultCharacters()
     insertSeedInventoryWithCharacters()
   })()
 }
