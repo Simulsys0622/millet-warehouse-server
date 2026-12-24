@@ -22,6 +22,5 @@ export const env = {
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3006,http://127.0.0.1:3006')
     .split(',')
     .map((item) => item.trim())
-    .filter(Boolean),
-  allowResetDemo: process.env.ALLOW_RESET_DEMO !== 'false'
+    .filter(Boolean)
 }

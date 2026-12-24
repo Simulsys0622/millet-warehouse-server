@@ -5,7 +5,6 @@ import { eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
-  resetInventoryToSeed,
   syncItemCharacters
 } from '../db/index.js'
 import {
@@ -16,8 +15,7 @@ import {
   ips,
   series as seriesTable
 } from '../db/schema.js'
-import { env } from '../env.js'
-import { AppError, badRequest, notFound, ok } from '../lib/http.js'
+import { badRequest, notFound, ok } from '../lib/http.js'
 import { requireAuth } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 和 location 由后端自动生成 */
@@ -342,13 +340,4 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, null, '商品已删除')
   })
 
-  /** 重置示例数据：会覆盖所有库存及字典，生产环境可通过 ALLOW_RESET_DEMO=false 关闭 */
-  app.post('/api/inventory/reset-demo', { preHandler: requireAuth }, async (request, reply) => {
-    if (!env.allowResetDemo) throw new AppError('当前环境已关闭「重置示例数据」功能', 403)
-    if (!['R_SUPER', 'R_ADMIN'].includes(request.user.role)) {
-      throw new AppError('没有权限重置示例数据', 403)
-    }
-    resetInventoryToSeed()
-    return ok(reply, listAll(), '示例数据已重置')
-  })
 }

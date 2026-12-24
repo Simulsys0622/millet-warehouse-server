@@ -52,7 +52,7 @@ pnpm start      # 运行编译后的 dist/index.js
 登录与用户信息的返回结构按前端 Art Design Pro 模板约定：登录返回 `{ token, refreshToken }`，`/api/user/info` 返回 `{ userId, userName, roles, buttons }`。
 前端把 token 原样放在 `Authorization` 请求头（不带 `Bearer ` 前缀），后端两种形式都兼容。
 
-> 上线前请修改默认密码，并把 `ALLOW_RESET_DEMO` 设为 `false`。
+> 上线前请修改默认密码。
 
 ## API
 
@@ -78,7 +78,6 @@ pnpm start      # 运行编译后的 dist/index.js
 | PUT    | `/api/inventory/:id`         | 修改商品（保留原 SKU，名称随品类/角色变化） |
 | POST   | `/api/inventory/:id/stock-in` | 快捷入库：传 `quantity`，库存直接累加 |
 | DELETE | `/api/inventory/:id`         | 删除商品                               |
-| POST   | `/api/inventory/reset-demo`  | 重置 23 条示例库存（R_SUPER / R_ADMIN） |
 | GET    | `/api/uploads/*`             | 后端托管的业务文件（商品图片等静态资源） |
 | POST   | `/api/uploads/image`         | 上传商品图片（multipart/form-data，字段名 `file`） |
 
@@ -93,7 +92,7 @@ pnpm start      # 运行编译后的 dist/index.js
 - 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
 - 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前是两级品类树：吧唧 → 头像吧唧 / 特殊吧唧，亚克力 → 亚克力立牌 / 亚克力摆件，另有工卡、套组两个独立品类；`series` 预置了深空映像、于影中启明的决心等 10 条系列（含 3 条联动示例）。
-- 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动或手动点「重置示例数据」时才写入示例数据。
+- 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动时才写入示例数据（重置示例数据功能已移除）。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
 - `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，已分配系列并用 `inventory_item_characters` 关联角色。
 - 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 必须传末级子类名称，`seriesId` 为可选。请求不再需要 `name`（传了也会被忽略）。
@@ -116,7 +115,6 @@ pnpm start      # 运行编译后的 dist/index.js
 | `JWT_SECRET`         | 无（开发有内置兜底）      | JWT 签名密钥，生产必须设置随机长字符串       |
 | `JWT_EXPIRES_IN`     | `7d`                      | access token 有效期                          |
 | `CORS_ORIGIN`        | `http://localhost:3006,http://127.0.0.1:3006` | 允许跨域的前端来源，多个用逗号分隔 |
-| `ALLOW_RESET_DEMO`   | `true`                    | 是否允许重置示例数据，生产建议 `false`       |
 
 ## 生产部署（2 核 2G 单机即可）
 

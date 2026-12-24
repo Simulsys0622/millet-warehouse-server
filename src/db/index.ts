@@ -498,26 +498,6 @@ export function initDatabase() {
   if (!hadInventoryTable) insertSeedInventoryWithCharacters()
 }
 
-/** 恢复为初始的 23 条《鸣潮》示例库存（保留用户账号；IP / 品类 / 系列 / 角色字典也恢复默认） */
-export function resetInventoryToSeed() {
-  sqlite.transaction(() => {
-    sqlite.exec('DELETE FROM inventory_item_characters')
-    sqlite.exec('DELETE FROM inventory_items')
-    sqlite.exec('DELETE FROM characters')
-    sqlite.exec('DELETE FROM series')
-    sqlite.exec('DELETE FROM categories')
-    sqlite.exec('DELETE FROM ips')
-    sqlite.exec(
-      "DELETE FROM sqlite_sequence WHERE name IN ('inventory_items', 'characters', 'series', 'categories', 'ips')"
-    )
-    seedDefaultIps()
-    ensureDefaultCategories()
-    ensureDefaultSeries()
-    ensureDefaultCharacters()
-    insertSeedInventoryWithCharacters()
-  })()
-}
-
 export function closeDatabase() {
   sqlite.close()
 }
