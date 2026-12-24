@@ -72,6 +72,15 @@ pnpm start      # 运行编译后的 dist/index.js
 | GET    | `/api/categories`            | 品类树平铺列表（含 parentId）          |
 | GET    | `/api/series`                | 系列 / 主题 / 联动列表                 |
 | GET    | `/api/characters`            | 角色字典                               |
+| POST   | `/api/categories`            | 新增品类                               |
+| PUT    | `/api/categories/:id`        | 编辑品类名称 / 排序                    |
+| DELETE | `/api/categories/:id`        | 删除品类（被商品引用时拒绝）           |
+| POST   | `/api/series`                | 新增系列                               |
+| PUT    | `/api/series/:id`            | 编辑系列                               |
+| DELETE | `/api/series/:id`            | 删除系列（被商品引用时拒绝）           |
+| POST   | `/api/characters`            | 新增角色                               |
+| PUT    | `/api/characters/:id`        | 编辑角色                               |
+| DELETE | `/api/characters/:id`        | 删除角色（被商品引用时拒绝）           |
 | GET    | `/api/inventory`             | 库存列表（需登录）                     |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
 | POST   | `/api/inventory`             | 新增商品（自动生成 SKU、库位、名称）    |

@@ -9,6 +9,7 @@ import { initDatabase } from './db/index.js'
 import { registerAuth } from './plugins/auth.js'
 import { authRoutes } from './routes/auth.js'
 import { inventoryRoutes } from './routes/inventory.js'
+import { masterDataRoutes } from './routes/master-data.js'
 import { uploadRoutes } from './routes/uploads.js'
 import { AppError } from './lib/http.js'
 
@@ -70,6 +71,7 @@ export async function buildApp() {
   await registerAuth(app)
   await app.register(authRoutes)
   await app.register(inventoryRoutes)
+  await app.register(masterDataRoutes)
   await app.register(uploadRoutes)
 
   app.get('/api/health', async () => ({

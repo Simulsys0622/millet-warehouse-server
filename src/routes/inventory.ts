@@ -138,8 +138,7 @@ function findCategoryByName(name: string) {
 
 /** 各品类默认库位：新建周边时由后端自动判断 */
 const CATEGORY_DEFAULT_LOCATIONS: Record<string, string> = {
-  'avatar-badge': 'A-01',
-  'badge-special': 'A-01',
+  badge: 'A-01',
   'acrylic-standee': 'B-02',
   'acrylic-ornament': 'C-03',
   'work-card': 'D-01',
@@ -178,7 +177,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, rows)
   })
 
-  /** 品类树（平铺返回，前端可按 parentId 组树）；一级品类和二级品类都在内 */
+  /** 品类列表（平铺返回） */
   app.get('/api/categories', { preHandler: requireAuth }, async (_request, reply) => {
     const rows = db
       .select({
