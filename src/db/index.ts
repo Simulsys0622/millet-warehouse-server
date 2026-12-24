@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   series_id INTEGER REFERENCES series(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   name TEXT NOT NULL,
+  image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
   location TEXT NOT NULL,
@@ -333,10 +334,14 @@ function migrateInventorySchemaIfNeeded() {
   // 直接用 DROP COLUMN 删列，不能重建表，否则会破坏角色中间表的外键和关联。
   if (normalizedRelation) {
     const removedColumns = ['spec', 'safety_stock', 'version'].filter((name) => names.includes(name))
-    if (removedColumns.length > 0) {
+    const needsImageUrl = !names.includes('image_url')
+    if (removedColumns.length > 0 || needsImageUrl) {
       sqlite.transaction(() => {
         for (const columnName of removedColumns) {
           sqlite.exec(`ALTER TABLE inventory_items DROP COLUMN ${columnName}`)
+        }
+        if (needsImageUrl) {
+          sqlite.exec("ALTER TABLE inventory_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
         }
       })()
     }

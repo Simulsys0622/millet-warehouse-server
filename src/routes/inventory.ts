@@ -31,6 +31,16 @@ const inventoryInputSchema = z.object({
   name: z.string().trim().min(1, '请输入商品名称').max(40, '商品名称最多 40 个字符'),
   /** IP 作品名称；不存在时会自动在 ips 表建档 */
   ip: z.string().trim().min(1, '请选择或填写所属 IP').max(60, '所属 IP 最多 60 个字符'),
+  /** 商品图片链接（选填）；不填时前端使用品类默认图标 */
+  imageUrl: z
+    .string()
+    .trim()
+    .max(500, '图片链接最多 500 个字符')
+    .refine(
+      (value) => value === '' || /^(https?:\/\/|\/)/i.test(value),
+      '图片链接需以 http://、https:// 或 / 开头'
+    )
+    .optional(),
   /** 角色名称字符串，多个用 / 、 , 分隔；后端拆分写入 characters 关联 */
   role: z.string().trim().max(120, '角色最多 120 个字符').default(''),
   /** 品类名称，如 吧唧 / 入队吧唧 / 亚克力立牌 */
@@ -192,7 +202,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const input = inventoryInputSchema.parse(request.body)
     ensureSkuAvailable(input.sku)
 
-    const { ip: ipName, role: roleText, category: categoryName, seriesId: inputSeriesId, ...fields } = input
+    const {
+      ip: ipName,
+      role: roleText,
+      category: categoryName,
+      seriesId: inputSeriesId,
+      imageUrl,
+      ...fields
+    } = input
     const ipId = getOrCreateIpId(ipName)
     const categoryId = findCategoryIdByName(categoryName)
     const seriesId =
@@ -203,6 +220,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .insert(inventoryItems)
       .values({
         ...fields,
+        imageUrl: imageUrl ?? '',
         ipId,
         categoryId,
         seriesId,
@@ -222,7 +240,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
     if (!existing) throw notFound('商品不存在或已被删除')
     ensureSkuAvailable(input.sku, id)
 
-    const { ip: ipName, role: roleText, category: categoryName, seriesId: inputSeriesId, ...fields } = input
+    const {
+      ip: ipName,
+      role: roleText,
+      category: categoryName,
+      seriesId: inputSeriesId,
+      imageUrl,
+      ...fields
+    } = input
     const ipId = getOrCreateIpId(ipName)
     const categoryId = findCategoryIdByName(categoryName)
     // 前端目前没传 seriesId 时：IP 没变就保留原系列，IP 变了就清空，避免跨 IP 错挂
@@ -236,7 +261,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
           : ensureSeriesExists(inputSeriesId, ipId)
 
     db.update(inventoryItems)
-      .set({ ...fields, ipId, categoryId, seriesId, updatedAt: new Date().toISOString() })
+      .set({
+        ...fields,
+        imageUrl: imageUrl === undefined ? existing.imageUrl : imageUrl,
+        ipId,
+        categoryId,
+        seriesId,
+        updatedAt: new Date().toISOString()
+      })
       .where(eq(inventoryItems.id, id))
       .run()
     syncItemCharacters(id, ipId, roleText)
