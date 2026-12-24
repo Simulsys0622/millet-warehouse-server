@@ -125,13 +125,10 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   series_id INTEGER REFERENCES series(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   name TEXT NOT NULL,
-  spec TEXT NOT NULL,
   price REAL NOT NULL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
-  safety_stock INTEGER NOT NULL DEFAULT 0,
   location TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'on_sale',
-  version TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -314,7 +311,7 @@ export function syncItemCharacters(itemId: number, ipId: number, roleText: strin
  * 迁移旧版 inventory_items：
  * - 旧版 category(TEXT) → category_id(FK categories)
  * - 旧版 role(TEXT) → inventory_item_characters + characters
- * - 新增 series_id(FK series) 与 version 字段
+ * - 新增 series_id(FK series)，并丢弃旧的 spec / safety_stock / version 字段
  * 迁移保留所有业务字段与原 rowid 顺序。
  */
 function migrateInventorySchemaIfNeeded() {
@@ -326,12 +323,25 @@ function migrateInventorySchemaIfNeeded() {
   }
 
   const names = columns.map((column) => column.name)
-  const normalized =
+  const normalizedRelation =
     names.includes('category_id') &&
     names.includes('series_id') &&
     !names.includes('category') &&
     !names.includes('role')
-  if (normalized) return
+
+  // 已经是规范化结构（带角色中间表），只是还留着要删除的旧字段：
+  // 直接用 DROP COLUMN 删列，不能重建表，否则会破坏角色中间表的外键和关联。
+  if (normalizedRelation) {
+    const removedColumns = ['spec', 'safety_stock', 'version'].filter((name) => names.includes(name))
+    if (removedColumns.length > 0) {
+      sqlite.transaction(() => {
+        for (const columnName of removedColumns) {
+          sqlite.exec(`ALTER TABLE inventory_items DROP COLUMN ${columnName}`)
+        }
+      })()
+    }
+    return
+  }
 
   sqlite.transaction(() => {
     const oldRows = sqlite
@@ -344,8 +354,8 @@ function migrateInventorySchemaIfNeeded() {
     sqlite.exec(createInventoryItemCharactersTableSql)
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, series_id, sku, name, spec, price, stock, safety_stock, location, status, version, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, series_id, sku, name, price, stock, location, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const row of oldRows) {
@@ -361,13 +371,10 @@ function migrateInventorySchemaIfNeeded() {
         seriesId,
         row.sku,
         row.name,
-        row.spec,
         row.price,
         row.stock,
-        row.safety_stock,
         row.location,
         row.status,
-        row.version ?? '',
         row.note ?? '',
         row.created_at,
         row.updated_at
@@ -407,8 +414,8 @@ function seedUsers() {
 function insertSeedInventoryWithCharacters() {
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, name, spec, price, stock, safety_stock, location, status, version, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+      (ip_id, category_id, series_id, sku, name, price, stock, location, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
@@ -420,10 +427,8 @@ function insertSeedInventoryWithCharacters() {
       seriesId,
       item.sku,
       item.name,
-      item.spec,
       item.price,
       item.stock,
-      item.safetyStock,
       item.location,
       item.status,
       item.note,

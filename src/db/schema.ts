@@ -78,13 +78,10 @@ export const inventoryItems = sqliteTable('inventory_items', {
   seriesId: integer('series_id').references(() => series.id),
   sku: text('sku').notNull().unique(),
   name: text('name').notNull(),
-  spec: text('spec').notNull(),
   price: real('price').notNull().default(0),
   stock: integer('stock').notNull().default(0),
-  safetyStock: integer('safety_stock').notNull().default(0),
   location: text('location').notNull(),
   status: text('status').notNull().default('on_sale'),
-  version: text('version').notNull().default(''),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull()

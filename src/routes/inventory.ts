@@ -37,10 +37,8 @@ const inventoryInputSchema = z.object({
   category: z.string().trim().min(1, '请选择商品品类').max(40, '品类名称过长'),
   /** 可选：系列 id；不传时新建为空，更新时保留原值 */
   seriesId: z.number().int().positive('无效的系列').nullable().optional(),
-  spec: z.string().trim().min(1, '请填写规格').max(60, '规格最多 60 个字符'),
   price: z.number().min(0, '售价不能小于 0').max(9999999, '售价过大'),
   stock: z.number().int('库存数量必须是整数').min(0, '库存数量不能小于 0'),
-  safetyStock: z.number().int('安全库存必须是整数').min(0, '安全库存不能小于 0'),
   location: z.string().trim().min(1, '请选择存放库位').max(20, '库位编码最多 20 个字符'),
   status: z.enum(['on_sale', 'off_shelf']),
   note: z.string().trim().max(200, '备注最多 200 个字符').default('')
