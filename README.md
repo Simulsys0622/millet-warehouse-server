@@ -76,6 +76,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | GET    | `/api/inventory/:id`         | 单个商品                               |
 | POST   | `/api/inventory`             | 新增商品，SKU 唯一                     |
 | PUT    | `/api/inventory/:id`         | 修改商品，SKU 唯一                     |
+| POST   | `/api/inventory/:id/stock-in` | 快捷入库：传 `quantity`，库存直接累加 |
 | DELETE | `/api/inventory/:id`         | 删除商品                               |
 | POST   | `/api/inventory/reset-demo`  | 重置 23 条示例库存（R_SUPER / R_ADMIN） |
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { and, eq, getTableColumns, inArray, ne } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, ne, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -60,6 +60,14 @@ const idParamsSchema = z.object({
     .regex(/^\d+$/, '无效的商品 ID')
     .transform((value) => Number(value))
     .refine((value) => Number.isSafeInteger(value) && value > 0, '无效的商品 ID')
+})
+
+const stockInSchema = z.object({
+  quantity: z
+    .number()
+    .int('入库数量必须是整数')
+    .min(1, '入库数量至少为 1')
+    .max(99999, '单次入库数量过大')
 })
 
 /** 查询库存商品，附带 ip / category / series 名称 */
@@ -274,6 +282,24 @@ export async function inventoryRoutes(app: FastifyInstance) {
     syncItemCharacters(id, ipId, roleText)
 
     return ok(reply, findById(id), '库存信息已保存')
+  })
+
+  /** 快捷入库：只接收数量，直接累加到现有库存 */
+  app.post('/api/inventory/:id/stock-in', { preHandler: requireAuth }, async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params)
+    const { quantity } = stockInSchema.parse(request.body)
+    const existing = findById(id)
+    if (!existing) throw notFound('商品不存在或已被删除')
+
+    db.update(inventoryItems)
+      .set({
+        stock: sql`${inventoryItems.stock} + ${quantity}`,
+        updatedAt: new Date().toISOString()
+      })
+      .where(eq(inventoryItems.id, id))
+      .run()
+
+    return ok(reply, findById(id), `已入库 ${quantity} 件`)
   })
 
   app.delete('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
