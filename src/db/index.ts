@@ -23,19 +23,21 @@ export const db = drizzle(sqlite)
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
 
-/** 当前品类：扁平一层，保留 parentCode 字段以兼容后续扩展二级品类 */
+/** 当前品类树：吧唧、亚克力是一级父类；商品只关联末级子类 */
 const DEFAULT_CATEGORIES: Array<{
   code: string
   name: string
   parentCode: string | null
   sortOrder: number
 }> = [
-  { code: 'badge', name: '头像吧唧', parentCode: null, sortOrder: 1 },
-  { code: 'badge-special', name: '特殊吧唧', parentCode: null, sortOrder: 2 },
-  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 3 },
-  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: null, sortOrder: 4 },
-  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 5 },
-  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: null, sortOrder: 6 }
+  { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
+  { code: 'avatar-badge', name: '头像吧唧', parentCode: 'badge', sortOrder: 2 },
+  { code: 'badge-special', name: '特殊吧唧', parentCode: 'badge', sortOrder: 3 },
+  { code: 'acrylic', name: '亚克力', parentCode: null, sortOrder: 4 },
+  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: 'acrylic', sortOrder: 5 },
+  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: 'acrylic', sortOrder: 6 },
+  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 7 },
+  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 8 }
 ]
 
 /** 已经被新品类替换掉的旧默认品类 code（只清理没被商品引用的） */
