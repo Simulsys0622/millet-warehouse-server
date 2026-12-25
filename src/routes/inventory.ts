@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, gt, inArray, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -123,9 +123,20 @@ function findById(id: number, userId: number) {
   return attachRoles([row])[0]
 }
 
-function listAll(userId: number) {
+/** 周边管理列表：全账号共享的周边档案（stock 为当前账号库存，仅用于展示） */
+function listArchive(userId: number) {
   // 新商品排在最前面，和前端新增后的 unshift 保持一致
   return attachRoles(baseQuery(userId).orderBy(desc(inventoryItems.id)).all())
+}
+
+/** 库存管理列表：只包含当前账号有库存的周边记录 */
+function listInventory(userId: number) {
+  return attachRoles(
+    baseQuery(userId)
+      .where(and(eq(inventoryStocks.userId, userId), gt(inventoryStocks.stock, 0)))
+      .orderBy(desc(inventoryItems.id))
+      .all()
+  )
 }
 
 /** 写入某个账号自己的库存数量；档案本身是全账号共享的 */
@@ -235,7 +246,11 @@ export async function inventoryRoutes(app: FastifyInstance) {
 
   /** 当前账号的库存列表（一次返回全部；搜索筛选分页前端本地完成） */
   app.get('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
-    return ok(reply, listAll(request.user.sub))
+    return ok(reply, listInventory(request.user.sub))
+  })
+
+  app.get('/api/merch', { preHandler: requireAuth }, async (request, reply) => {
+    return ok(reply, listArchive(request.user.sub))
   })
 
   app.get('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
