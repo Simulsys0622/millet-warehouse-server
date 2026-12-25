@@ -350,9 +350,23 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const { id } = idParamsSchema.parse(request.params)
     const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
+    // 库存列表里的删除只移除当前账号这份库存；共享的周边档案保留在「周边管理」
+    db.delete(inventoryStocks)
+      .where(
+        and(eq(inventoryStocks.inventoryItemId, id), eq(inventoryStocks.userId, request.user.sub))
+      )
+      .run()
+    return ok(reply, null, '已从当前账号库存移除')
+  })
+
+  /** 只有周边管理里的删除才会删掉全账号共享的档案（连同所有账号的库存记录） */
+  app.delete('/api/merch/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params)
+    const existing = findById(id, request.user.sub)
+    if (!existing) throw notFound('周边档案不存在或已被删除')
     db.delete(inventoryStocks).where(eq(inventoryStocks.inventoryItemId, id)).run()
     db.delete(inventoryItems).where(eq(inventoryItems.id, id)).run()
-    return ok(reply, null, '商品已删除')
+    return ok(reply, null, '周边档案已删除')
   })
 
 }
