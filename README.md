@@ -74,6 +74,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | GET    | `/api/categories`            | 品类树平铺列表（含 parentId）          |
 | GET    | `/api/series`                | 系列 / 主题 / 联动列表                 |
 | GET    | `/api/characters`            | 角色字典                               |
+| GET    | `/api/reference-data`        | 一次返回 IP / 系列 / 品类 / 角色四本公共字典 |
 | POST   | `/api/categories`            | 新增品类                               |
 | PUT    | `/api/categories/:id`        | 编辑品类名称 / 排序                    |
 | DELETE | `/api/categories/:id`        | 删除品类（被商品引用时拒绝）           |

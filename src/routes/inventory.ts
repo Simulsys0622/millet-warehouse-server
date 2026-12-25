@@ -139,6 +139,37 @@ function listInventory(userId: number) {
   )
 }
 
+/** 资料管理相关的公共字典一次返回，避免每个页面分别请求 4 个接口 */
+function getReferenceData() {
+  return {
+    ips: db.select({ id: ips.id, name: ips.name }).from(ips).orderBy(ips.id).all(),
+    series: db.select().from(seriesTable).orderBy(seriesTable.sortOrder, seriesTable.id).all(),
+    categories: db
+      .select({
+        id: categories.id,
+        parentId: categories.parentId,
+        name: categories.name,
+        code: categories.code,
+        sortOrder: categories.sortOrder,
+        isActive: categories.isActive
+      })
+      .from(categories)
+      .orderBy(categories.sortOrder, categories.id)
+      .all(),
+    characters: db
+      .select({
+        id: characters.id,
+        ipId: characters.ipId,
+        name: characters.name,
+        version: characters.version,
+        sortOrder: characters.sortOrder
+      })
+      .from(characters)
+      .orderBy(characters.ipId, characters.sortOrder, characters.id)
+      .all()
+  }
+}
+
 /** 写入某个账号自己的库存数量；档案本身是全账号共享的 */
 function setAccountStock(userId: number, itemId: number, stock: number, updatedAt: string) {
   const existing = db
@@ -242,6 +273,10 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .orderBy(characters.ipId, characters.sortOrder, characters.id)
       .all()
     return ok(reply, rows)
+  })
+
+  app.get('/api/reference-data', { preHandler: requireAuth }, async (_request, reply) => {
+    return ok(reply, getReferenceData())
   })
 
   /** 当前账号的库存列表（一次返回全部；搜索筛选分页前端本地完成） */
