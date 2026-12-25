@@ -84,7 +84,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | POST   | `/api/characters`            | 新增角色                               |
 | PUT    | `/api/characters/:id`        | 编辑角色                               |
 | DELETE | `/api/characters/:id`        | 删除角色（被商品引用时拒绝）           |
-| GET    | `/api/inventory`             | 当前登录账号的库存列表，只包含自己有库存的周边 |
+| GET    | `/api/inventory`             | 当前账号库存分页列表：`current` / `size` / `keyword` / `ip` / `category` / `series` / `level`，返回 `{ items, total, summary }` |
 | GET    | `/api/merch`                 | 周边管理分页列表：`current` / `size` / `keyword` / `ip` / `category` / `series` / `status`，返回 `{ items, total }` |
 | GET    | `/api/merch/all`             | 全量共享周边档案（库存管理快速入库 / 售罄统计使用） |
 | GET    | `/api/inventory/:id`         | 单个商品                               |
@@ -102,7 +102,7 @@ pnpm start      # 运行编译后的 dist/index.js
 
 - 数据库文件：`data/millet-warehouse.db`，SQLite 已开启 `journal_mode=WAL`、`busy_timeout=5000`。
 - 当前 8 张业务表：`users`、`ips`、`categories`（`parent_id` 自关联）、`characters`、`series`、`inventory_items`（周边档案）、`inventory_stocks`（账号库存数量）、`inventory_item_characters`（商品-角色多对多）。
-- `inventory_items` 是全账号共享的周边档案，通过 `ip_id`、`category_id`、`series_id` 关联字典表；`inventory_stocks` 按 `(user_id, inventory_item_id)` 保存每个账号自己的 `stock`。两个列表接口返回的是两套列表数据：`GET /api/inventory` 只返回当前账号 `stock > 0` 的库存记录；`GET /api/merch` 按筛选条件分页返回共享周边档案，并用 LEFT JOIN 带入当前账号库存用于展示；`GET /api/merch/all` 才返回全量明细。快捷入库只更新当前账号的库存，不会影响其他账号。接口仍返回 `ip` / `category` / `series` / `role` 和 `stock` 字段，兼容前端 `InventoryItem`（价格目前为 REAL 元）。品类 / 系列 / 角色字典仍是公共字典。
+- `inventory_items` 是全账号共享的周边档案，通过 `ip_id`、`category_id`、`series_id` 关联字典表；`inventory_stocks` 按 `(user_id, inventory_item_id)` 保存每个账号自己的 `stock`。两个列表接口返回的是两套列表数据：`GET /api/inventory` 按当前账号 `stock > 0` 的记录做服务端筛选 / 分页，并附带库存汇总 `summary`；`GET /api/merch` 按筛选条件分页返回共享周边档案，并用 LEFT JOIN 带入当前账号库存用于展示；`GET /api/merch/all` 才返回全量明细。快捷入库只更新当前账号的库存，不会影响其他账号。接口仍返回 `ip` / `category` / `series` / `role` 和 `stock` 字段，兼容前端 `InventoryItem`（价格目前为 REAL 元）。品类 / 系列 / 角色字典仍是公共字典。
 - 前端「库存管理」和「快速入库」使用库存列表 / 周边档案列表两套状态；`stock = 0` 的档案不会出现在库存管理里，但仍会出现在「周边管理」和「快速入库」选择器中，方便补货。
 - 删除语义：`DELETE /api/inventory/:id` 只删除当前账号自己的 `inventory_stocks` 记录，周边档案仍保留在「周边管理」；只有「周边管理」调用的 `DELETE /api/merch/:id` 才会删除共享档案，并连同所有账号的库存记录一起删除。
 - 权限校验：`POST /api/inventory` 需要 `merch:add`，`PUT /api/inventory/:id` 需要 `merch:edit`，`DELETE /api/merch/:id` 需要 `merch:delete`；资料管理的 `POST /api/categories`、`PUT /api/categories/:id`、`POST /api/series`、`PUT /api/series/:id`、`POST /api/characters`、`PUT /api/characters/:id` 需要 `master-data:add` / `master-data:edit`，对应的 `DELETE` 需要 `master-data:delete`。权限不足返回 HTTP 403；库存移除 / 入库接口不在这六项权限限制范围内。

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, desc, eq, getTableColumns, gt, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -71,6 +71,16 @@ const merchPageQuerySchema = z.object({
   status: z.enum(['on_sale', 'off_shelf']).optional()
 })
 
+const inventoryPageQuerySchema = z.object({
+  current: z.coerce.number().int().min(1).default(1),
+  size: z.coerce.number().int().min(1).max(100).default(10),
+  keyword: z.string().trim().optional(),
+  ip: z.string().trim().optional(),
+  category: z.string().trim().optional(),
+  series: z.string().trim().optional(),
+  level: z.enum(['ok', 'out', 'off']).optional()
+})
+
 /** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
 function baseQuery(userId: number) {
   return db
@@ -137,16 +147,6 @@ function findById(id: number, userId: number) {
 function listArchive(userId: number) {
   // 新商品排在最前面，和前端新增后的 unshift 保持一致
   return attachRoles(baseQuery(userId).orderBy(desc(inventoryItems.id)).all())
-}
-
-/** 库存管理列表：只包含当前账号有库存的周边记录 */
-function listInventory(userId: number) {
-  return attachRoles(
-    baseQuery(userId)
-      .where(and(eq(inventoryStocks.userId, userId), gt(inventoryStocks.stock, 0)))
-      .orderBy(desc(inventoryItems.id))
-      .all()
-  )
 }
 
 /** 资料管理相关的公共字典一次返回，避免每个页面分别请求 4 个接口 */
@@ -316,7 +316,40 @@ export async function inventoryRoutes(app: FastifyInstance) {
 
   /** 当前账号的库存列表（一次返回全部；搜索筛选分页前端本地完成） */
   app.get('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
-    return ok(reply, listInventory(request.user.sub))
+    const query = inventoryPageQuerySchema.parse(request.query)
+    const allArchives = listArchive(request.user.sub)
+    const inventoryRows = allArchives.filter((item) => item.stock > 0)
+    const onSaleInStock = inventoryRows.filter((item) => item.status === 'on_sale')
+    const summary = {
+      totalSku: inventoryRows.length,
+      onSaleCount: onSaleInStock.length,
+      offShelfCount: inventoryRows.length - onSaleInStock.length,
+      totalStock: inventoryRows.reduce((sum, item) => sum + item.stock, 0),
+      totalValue: inventoryRows.reduce((sum, item) => sum + item.price * item.stock, 0),
+      outCount: allArchives.filter((item) => item.status === 'on_sale' && item.stock <= 0).length
+    }
+    const keyword = query.keyword?.toLowerCase()
+    const filtered = inventoryRows.filter((item) => {
+      if (keyword) {
+        const haystack = `${item.name} ${item.sku} ${item.ip} ${item.role} ${item.note}`.toLowerCase()
+        if (!haystack.includes(keyword)) return false
+      }
+      if (query.ip && item.ip !== query.ip) return false
+      if (query.category && item.category !== query.category) return false
+      if (query.series && item.series !== query.series) return false
+      if (query.level === 'out') return false
+      if (query.level === 'ok' && item.status !== 'on_sale') return false
+      if (query.level === 'off' && item.status !== 'off_shelf') return false
+      return true
+    })
+    const start = (query.current - 1) * query.size
+    return ok(reply, {
+      items: filtered.slice(start, start + query.size),
+      total: filtered.length,
+      current: query.current,
+      size: query.size,
+      summary
+    })
   })
 
   /** 周边管理分页列表：支持关键词 / IP / 品类 / 系列 / 销售状态筛选 */
