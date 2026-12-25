@@ -12,6 +12,7 @@ import {
   characters,
   inventoryItemCharacters,
   inventoryItems,
+  inventoryStocks,
   ips,
   series as seriesTable
 } from '../db/schema.js'
@@ -60,11 +61,12 @@ const stockInSchema = z.object({
     .max(99999, '单次入库数量过大')
 })
 
-/** 查询库存商品，附带 ip / category / series 名称；调用方需自行按 user_id 过滤 */
-function baseQuery() {
+/** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
+function baseQuery(userId: number) {
   return db
     .select({
       ...getTableColumns(inventoryItems),
+      stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
       ip: ips.name,
       category: categories.name,
       series: seriesTable.name
@@ -73,6 +75,13 @@ function baseQuery() {
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+    .leftJoin(
+      inventoryStocks,
+      and(
+        eq(inventoryStocks.inventoryItemId, inventoryItems.id),
+        eq(inventoryStocks.userId, userId)
+      )
+    )
 }
 
 /**
@@ -109,18 +118,31 @@ function attachRoles<T extends { id: number; category: string; series: string | 
 }
 
 function findById(id: number, userId: number) {
-  const row = baseQuery()
-    .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, userId)))
-    .get()
+  const row = baseQuery(userId).where(eq(inventoryItems.id, id)).get()
   if (!row) return undefined
   return attachRoles([row])[0]
 }
 
 function listAll(userId: number) {
   // 新商品排在最前面，和前端新增后的 unshift 保持一致
-  return attachRoles(
-    baseQuery().where(eq(inventoryItems.userId, userId)).orderBy(desc(inventoryItems.id)).all()
-  )
+  return attachRoles(baseQuery(userId).orderBy(desc(inventoryItems.id)).all())
+}
+
+/** 写入某个账号自己的库存数量；档案本身是全账号共享的 */
+function setAccountStock(userId: number, itemId: number, stock: number, updatedAt: string) {
+  const existing = db
+    .select({ inventoryItemId: inventoryStocks.inventoryItemId })
+    .from(inventoryStocks)
+    .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
+    .get()
+  if (existing) {
+    db.update(inventoryStocks)
+      .set({ stock, updatedAt })
+      .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
+      .run()
+  } else {
+    db.insert(inventoryStocks).values({ userId, inventoryItemId: itemId, stock, updatedAt }).run()
+  }
 }
 
 function findCategoryByName(name: string) {
@@ -232,6 +254,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       category: categoryName,
       seriesId: inputSeriesId,
       imageUrl,
+      stock,
       ...fields
     } = input
     const ipId = getOrCreateIpId(ipName)
@@ -245,7 +268,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .insert(inventoryItems)
       .values({
         ...fields,
-        userId: request.user.sub,
         imageUrl: imageUrl ?? '',
         sku: generateUniqueSku(),
         ipId,
@@ -256,6 +278,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       })
       .returning({ id: inventoryItems.id })
       .get()
+    setAccountStock(request.user.sub, inserted.id, stock, now)
     syncItemCharacters(inserted.id, ipId, roleText)
     return ok(reply, findById(inserted.id, request.user.sub), '商品已新增')
   })
@@ -272,6 +295,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       category: categoryName,
       seriesId: inputSeriesId,
       imageUrl,
+      stock,
       ...fields
     } = input
     const ipId = getOrCreateIpId(ipName)
@@ -287,6 +311,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
           ? null
           : ensureSeriesExists(inputSeriesId, ipId)
 
+    const now = new Date().toISOString()
     db.update(inventoryItems)
       .set({
         ...fields,
@@ -294,10 +319,11 @@ export async function inventoryRoutes(app: FastifyInstance) {
         ipId,
         categoryId,
         seriesId,
-        updatedAt: new Date().toISOString()
+        updatedAt: now
       })
-      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
+      .where(eq(inventoryItems.id, id))
       .run()
+    setAccountStock(request.user.sub, id, stock, now)
     syncItemCharacters(id, ipId, roleText)
 
     return ok(reply, findById(id, request.user.sub), '库存信息已保存')
@@ -310,13 +336,12 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
 
-    db.update(inventoryItems)
-      .set({
-        stock: sql`${inventoryItems.stock} + ${quantity}`,
-        updatedAt: new Date().toISOString()
-      })
-      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
-      .run()
+    setAccountStock(
+      request.user.sub,
+      id,
+      existing.stock + quantity,
+      new Date().toISOString()
+    )
 
     return ok(reply, findById(id, request.user.sub), `已入库 ${quantity} 件`)
   })
@@ -325,9 +350,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const { id } = idParamsSchema.parse(request.params)
     const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
-    db.delete(inventoryItems)
-      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
-      .run()
+    db.delete(inventoryStocks).where(eq(inventoryStocks.inventoryItemId, id)).run()
+    db.delete(inventoryItems).where(eq(inventoryItems.id, id)).run()
     return ok(reply, null, '商品已删除')
   })
 

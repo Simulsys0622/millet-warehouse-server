@@ -65,11 +65,9 @@ export const series = sqliteTable('series', {
 })
 
 /** 二次元周边库存台账 */
+/** 周边档案（全账号共享）：图片、IP、角色、品类、系列、售价与售卖状态 */
 export const inventoryItems = sqliteTable('inventory_items', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  userId: integer('user_id')
-    .notNull()
-    .references(() => users.id),
   ipId: integer('ip_id')
     .notNull()
     .references(() => ips.id),
@@ -81,12 +79,27 @@ export const inventoryItems = sqliteTable('inventory_items', {
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
   imageUrl: text('image_url').notNull().default(''),
   price: real('price').notNull().default(0),
-  stock: integer('stock').notNull().default(0),
   status: text('status').notNull().default('on_sale'),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull()
 })
+
+/** 每个账号各自的库存数量：同一个周边档案在每个账号下有一份库存 */
+export const inventoryStocks = sqliteTable(
+  'inventory_stocks',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    inventoryItemId: integer('inventory_item_id')
+      .notNull()
+      .references(() => inventoryItems.id, { onDelete: 'cascade' }),
+    stock: integer('stock').notNull().default(0),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.inventoryItemId] })]
+)
 
 /** 商品 ↔ 角色 多对多；sortOrder 保留「今汐 / 守岸人 / 椿」的展示顺序 */
 export const inventoryItemCharacters = sqliteTable(

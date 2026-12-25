@@ -121,18 +121,25 @@ CREATE TABLE IF NOT EXISTS series (
 const createInventoryTableSql = (tableName = 'inventory_items') => `
 CREATE TABLE IF NOT EXISTS ${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id),
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   category_id INTEGER NOT NULL REFERENCES categories(id),
   series_id INTEGER REFERENCES series(id),
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
-  stock INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'on_sale',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);`
+
+const createInventoryStocksTableSql = `
+CREATE TABLE IF NOT EXISTS inventory_stocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+  stock INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, inventory_item_id)
 );`
 
 const createInventoryItemCharactersTableSql = `
@@ -357,6 +364,7 @@ function migrateInventorySchemaIfNeeded() {
   if (columns.length === 0) {
     sqlite.exec(createInventoryTableSql())
     sqlite.exec(createInventoryItemCharactersTableSql)
+    sqlite.exec(createInventoryStocksTableSql)
     return
   }
 
@@ -374,12 +382,7 @@ function migrateInventorySchemaIfNeeded() {
       names.includes(name)
     )
     const needsImageUrl = !names.includes('image_url')
-    const needsUserId = !names.includes('user_id')
-    const ownerId = getDefaultOwnerUserId()
-    const hasNullOwner = needsUserId ? false : !!sqlite
-      .prepare('SELECT 1 FROM inventory_items WHERE user_id IS NULL LIMIT 1')
-      .get()
-    if (removedColumns.length > 0 || needsImageUrl || needsUserId || hasNullOwner) {
+    if (removedColumns.length > 0 || needsImageUrl) {
       sqlite.transaction(() => {
         for (const columnName of removedColumns) {
           sqlite.exec(`ALTER TABLE inventory_items DROP COLUMN ${columnName}`)
@@ -387,12 +390,10 @@ function migrateInventorySchemaIfNeeded() {
         if (needsImageUrl) {
           sqlite.exec("ALTER TABLE inventory_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
         }
-        if (needsUserId) {
-          sqlite.exec('ALTER TABLE inventory_items ADD COLUMN user_id INTEGER REFERENCES users(id)')
-        }
-        sqlite.prepare('UPDATE inventory_items SET user_id = ? WHERE user_id IS NULL').run(ownerId)
       })()
     }
+    sqlite.exec(createInventoryStocksTableSql)
+    migrateInventoryStocksFromLegacyColumns()
     return
   }
 
@@ -405,12 +406,16 @@ function migrateInventorySchemaIfNeeded() {
     sqlite.exec(createInventoryTableSql())
     // 必须在重建 inventory_items 之后、写入角色关联之前建好中间表
     sqlite.exec(createInventoryItemCharactersTableSql)
+    sqlite.exec(createInventoryStocksTableSql)
     const ownerId = getDefaultOwnerUserId()
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (user_id, ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, series_id, sku, price, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
+    const insertStock = sqlite.prepare(
+      'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
+    )
 
     for (const row of oldRows) {
       const ipId = Number(row.ip_id ?? getOrCreateIpId(String(row.ip ?? '').trim() || UNCATEGORIZED_IP))
@@ -420,21 +425,62 @@ function migrateInventorySchemaIfNeeded() {
       )
       const seriesId = row.series_id == null ? null : Number(row.series_id)
       const result = insert.run(
-        ownerId,
         ipId,
         categoryId,
         seriesId,
         row.sku,
         row.price,
-        row.stock,
         row.status,
         row.note ?? '',
         row.created_at,
         row.updated_at
       )
-      syncItemCharacters(Number(result.lastInsertRowid), ipId, String(row.role ?? ''))
+      const itemId = Number(result.lastInsertRowid)
+      const stockOwnerId = row.user_id == null ? ownerId : Number(row.user_id)
+      insertStock.run(stockOwnerId, itemId, Number(row.stock ?? 0), row.updated_at ?? new Date().toISOString())
+      syncItemCharacters(itemId, ipId, String(row.role ?? ''))
     }
     sqlite.exec('DROP TABLE inventory_items_legacy')
+  })()
+}
+
+/** 上一版库存按账号归属：把库存数量搬到 inventory_stocks，并移除旧的 user_id / stock 列 */
+function migrateInventoryStocksFromLegacyColumns() {
+  const names = getTableColumns('inventory_items').map((column) => column.name)
+  const hasUserId = names.includes('user_id')
+  const hasStock = names.includes('stock')
+  if (!hasUserId && !hasStock) return
+
+  const ownerFallback = getDefaultOwnerUserId()
+  const rows = sqlite
+    .prepare(
+      `SELECT id, ${hasUserId ? 'user_id, ' : ''}${hasStock ? 'stock, ' : ''}updated_at FROM inventory_items`
+    )
+    .all() as Array<{
+    id: number
+    user_id?: number | null
+    stock?: number | null
+    updated_at: string
+  }>
+  const insertStock = sqlite.prepare(`
+    INSERT INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, inventory_item_id) DO UPDATE SET
+      stock = excluded.stock,
+      updated_at = excluded.updated_at
+  `)
+
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      insertStock.run(
+        row.user_id ?? ownerFallback,
+        row.id,
+        Number(row.stock ?? 0),
+        row.updated_at ?? new Date().toISOString()
+      )
+    }
+    if (hasUserId) sqlite.exec('ALTER TABLE inventory_items DROP COLUMN user_id')
+    if (hasStock) sqlite.exec('ALTER TABLE inventory_items DROP COLUMN stock')
   })()
 }
 
@@ -485,27 +531,30 @@ function insertSeedInventoryWithCharacters() {
   const ownerId = getDefaultOwnerUserId()
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (user_id, ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, series_id, sku, price, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
+  const insertStock = sqlite.prepare(
+    'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
+  )
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
     const categoryId = getCategoryIdByName(item.category)
     const seriesId = getSeriesIdByName(item.series, ipId)
     const result = insert.run(
-      ownerId,
       ipId,
       categoryId,
       seriesId,
       item.sku,
       item.price,
-      item.stock,
       item.status,
       item.note,
       item.createdAt,
       item.updatedAt
     )
-    syncItemCharacters(Number(result.lastInsertRowid), ipId, item.role)
+    const itemId = Number(result.lastInsertRowid)
+    insertStock.run(ownerId, itemId, item.stock, item.updatedAt)
+    syncItemCharacters(itemId, ipId, item.role)
   }
 }
 
