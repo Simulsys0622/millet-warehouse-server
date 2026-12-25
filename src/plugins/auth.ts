@@ -47,8 +47,10 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
 }
 
 export const BUTTON_PERMISSIONS = [
+  'merch:add',
   'merch:edit',
   'merch:delete',
+  'master-data:add',
   'master-data:edit',
   'master-data:delete'
 ] as const

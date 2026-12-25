@@ -245,7 +245,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, row)
   })
 
-  app.post('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
+  app.post('/api/inventory', { preHandler: requirePermission('merch:add') }, async (request, reply) => {
     const input = inventoryInputSchema.parse(request.body)
 
     const {

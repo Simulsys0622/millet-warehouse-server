@@ -105,7 +105,10 @@ function normalizeOptional(value: string | null | undefined) {
 export async function masterDataRoutes(app: FastifyInstance) {
   /* --------------------------------- 品类 --------------------------------- */
 
-  app.post('/api/categories', { preHandler: requireAuth }, async (request, reply) => {
+  app.post(
+    '/api/categories',
+    { preHandler: requirePermission('master-data:add') },
+    async (request, reply) => {
     const input = categoryInputSchema.parse(request.body)
     const duplicate = db
       .select({ id: categories.id })
@@ -130,7 +133,8 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .returning({ id: categories.id })
       .get()
     return ok(reply, getCategory(inserted.id), '品类已新增')
-  })
+    }
+  )
 
   app.put(
     '/api/categories/:id',
@@ -182,7 +186,10 @@ export async function masterDataRoutes(app: FastifyInstance) {
 
   /* --------------------------------- 系列 --------------------------------- */
 
-  app.post('/api/series', { preHandler: requireAuth }, async (request, reply) => {
+  app.post(
+    '/api/series',
+    { preHandler: requirePermission('master-data:add') },
+    async (request, reply) => {
     const input = seriesInputSchema.parse(request.body)
     ensureIpsExists(input.ipId)
     const duplicate = db
@@ -211,7 +218,8 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .returning({ id: series.id })
       .get()
     return ok(reply, getSeries(inserted.id), '系列已新增')
-  })
+    }
+  )
 
   app.put(
     '/api/series/:id',
@@ -275,7 +283,10 @@ export async function masterDataRoutes(app: FastifyInstance) {
 
   /* --------------------------------- 角色 --------------------------------- */
 
-  app.post('/api/characters', { preHandler: requireAuth }, async (request, reply) => {
+  app.post(
+    '/api/characters',
+    { preHandler: requirePermission('master-data:add') },
+    async (request, reply) => {
     const input = characterInputSchema.parse(request.body)
     ensureIpsExists(input.ipId)
     const duplicate = db
@@ -298,7 +309,8 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .returning({ id: characters.id })
       .get()
     return ok(reply, getCharacter(inserted.id), '角色已新增')
-  })
+    }
+  )
 
   app.put(
     '/api/characters/:id',
