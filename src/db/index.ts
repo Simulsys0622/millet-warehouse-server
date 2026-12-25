@@ -128,7 +128,6 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
-  location TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'on_sale',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
@@ -370,7 +369,7 @@ function migrateInventorySchemaIfNeeded() {
   // 已经是规范化结构（带角色中间表），只是还留着要删除的旧字段：
   // 直接用 DROP COLUMN 删列，不能重建表，否则会破坏角色中间表的外键和关联。
   if (normalizedRelation) {
-    const removedColumns = ['spec', 'safety_stock', 'version', 'name'].filter((name) =>
+    const removedColumns = ['spec', 'safety_stock', 'version', 'name', 'location'].filter((name) =>
       names.includes(name)
     )
     const needsImageUrl = !names.includes('image_url')
@@ -398,8 +397,8 @@ function migrateInventorySchemaIfNeeded() {
     sqlite.exec(createInventoryItemCharactersTableSql)
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, series_id, sku, price, stock, location, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const row of oldRows) {
@@ -416,7 +415,6 @@ function migrateInventorySchemaIfNeeded() {
         row.sku,
         row.price,
         row.stock,
-        row.location,
         row.status,
         row.note ?? '',
         row.created_at,
@@ -465,8 +463,8 @@ function migrateUsersRemoveEmail() {
 function insertSeedInventoryWithCharacters() {
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, price, stock, location, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
@@ -479,7 +477,6 @@ function insertSeedInventoryWithCharacters() {
       item.sku,
       item.price,
       item.stock,
-      item.location,
       item.status,
       item.note,
       item.createdAt,

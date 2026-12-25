@@ -18,7 +18,7 @@ import {
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { requireAuth } from '../plugins/auth.js'
 
-/** 前端 InventoryForm 对应的请求体校验（Zod）；sku 和 location 由后端自动生成 */
+/** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
 const inventoryInputSchema = z.object({
   /** IP 作品名称；不存在时会自动在 ips 表建档 */
   ip: z.string().trim().min(1, '请选择或填写所属 IP').max(60, '所属 IP 最多 60 个字符'),
@@ -136,19 +136,6 @@ function findCategoryByName(name: string) {
   return row
 }
 
-/** 各品类默认库位：新建周边时由后端自动判断 */
-const CATEGORY_DEFAULT_LOCATIONS: Record<string, string> = {
-  badge: 'A-01',
-  'acrylic-standee': 'B-02',
-  'acrylic-ornament': 'C-03',
-  'work-card': 'D-01',
-  'bundle': 'E-01'
-}
-
-function getDefaultLocation(categoryCode: string): string {
-  return CATEGORY_DEFAULT_LOCATIONS[categoryCode] ?? 'A-01'
-}
-
 function ensureSeriesExists(seriesId: number, ipId: number) {
   const row = db.select().from(seriesTable).where(eq(seriesTable.id, seriesId)).get()
   if (!row) throw badRequest(`系列 ${seriesId} 不存在`)
@@ -256,7 +243,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
         ...fields,
         imageUrl: imageUrl ?? '',
         sku: generateUniqueSku(),
-        location: getDefaultLocation(category.code),
         ipId,
         categoryId,
         seriesId,
@@ -286,9 +272,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const ipId = getOrCreateIpId(ipName)
     const category = findCategoryByName(categoryName)
     const categoryId = category.id
-    // 编辑时改了品类才重新自动分配库位；只改名称等其他字段则保留原库位
-    const location =
-      existing.categoryId === categoryId ? existing.location : getDefaultLocation(category.code)
     // 前端目前没传 seriesId 时：IP 没变就保留原系列，IP 变了就清空，避免跨 IP 错挂
     const seriesId =
       inputSeriesId === undefined
@@ -306,7 +289,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
         ipId,
         categoryId,
         seriesId,
-        location,
         updatedAt: new Date().toISOString()
       })
       .where(eq(inventoryItems.id, id))

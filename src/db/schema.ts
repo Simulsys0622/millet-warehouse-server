@@ -79,7 +79,6 @@ export const inventoryItems = sqliteTable('inventory_items', {
   imageUrl: text('image_url').notNull().default(''),
   price: real('price').notNull().default(0),
   stock: integer('stock').notNull().default(0),
-  location: text('location').notNull(),
   status: text('status').notNull().default('on_sale'),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
