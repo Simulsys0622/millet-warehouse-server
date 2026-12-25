@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -60,7 +60,7 @@ const stockInSchema = z.object({
     .max(99999, '单次入库数量过大')
 })
 
-/** 查询库存商品，附带 ip / category / series 名称 */
+/** 查询库存商品，附带 ip / category / series 名称；调用方需自行按 user_id 过滤 */
 function baseQuery() {
   return db
     .select({
@@ -108,15 +108,19 @@ function attachRoles<T extends { id: number; category: string; series: string | 
   })
 }
 
-function findById(id: number) {
-  const row = baseQuery().where(eq(inventoryItems.id, id)).get()
+function findById(id: number, userId: number) {
+  const row = baseQuery()
+    .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, userId)))
+    .get()
   if (!row) return undefined
   return attachRoles([row])[0]
 }
 
-function listAll() {
+function listAll(userId: number) {
   // 新商品排在最前面，和前端新增后的 unshift 保持一致
-  return attachRoles(baseQuery().orderBy(desc(inventoryItems.id)).all())
+  return attachRoles(
+    baseQuery().where(eq(inventoryItems.userId, userId)).orderBy(desc(inventoryItems.id)).all()
+  )
 }
 
 function findCategoryByName(name: string) {
@@ -207,14 +211,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, rows)
   })
 
-  /** 库存列表（需求还小，一次返回全部；搜索筛选分页前端本地完成） */
-  app.get('/api/inventory', { preHandler: requireAuth }, async (_request, reply) => {
-    return ok(reply, listAll())
+  /** 当前账号的库存列表（一次返回全部；搜索筛选分页前端本地完成） */
+  app.get('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
+    return ok(reply, listAll(request.user.sub))
   })
 
   app.get('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
-    const row = findById(id)
+    const row = findById(id, request.user.sub)
     if (!row) throw notFound('商品不存在或已被删除')
     return ok(reply, row)
   })
@@ -241,6 +245,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .insert(inventoryItems)
       .values({
         ...fields,
+        userId: request.user.sub,
         imageUrl: imageUrl ?? '',
         sku: generateUniqueSku(),
         ipId,
@@ -252,13 +257,13 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .returning({ id: inventoryItems.id })
       .get()
     syncItemCharacters(inserted.id, ipId, roleText)
-    return ok(reply, findById(inserted.id), '商品已新增')
+    return ok(reply, findById(inserted.id, request.user.sub), '商品已新增')
   })
 
   app.put('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = inventoryInputSchema.parse(request.body)
-    const existing = findById(id)
+    const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
 
     const {
@@ -291,18 +296,18 @@ export async function inventoryRoutes(app: FastifyInstance) {
         seriesId,
         updatedAt: new Date().toISOString()
       })
-      .where(eq(inventoryItems.id, id))
+      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
       .run()
     syncItemCharacters(id, ipId, roleText)
 
-    return ok(reply, findById(id), '库存信息已保存')
+    return ok(reply, findById(id, request.user.sub), '库存信息已保存')
   })
 
   /** 快捷入库：只接收数量，直接累加到现有库存 */
   app.post('/api/inventory/:id/stock-in', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const { quantity } = stockInSchema.parse(request.body)
-    const existing = findById(id)
+    const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
 
     db.update(inventoryItems)
@@ -310,17 +315,19 @@ export async function inventoryRoutes(app: FastifyInstance) {
         stock: sql`${inventoryItems.stock} + ${quantity}`,
         updatedAt: new Date().toISOString()
       })
-      .where(eq(inventoryItems.id, id))
+      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
       .run()
 
-    return ok(reply, findById(id), `已入库 ${quantity} 件`)
+    return ok(reply, findById(id, request.user.sub), `已入库 ${quantity} 件`)
   })
 
   app.delete('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
-    const existing = findById(id)
+    const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')
-    db.delete(inventoryItems).where(eq(inventoryItems.id, id)).run()
+    db.delete(inventoryItems)
+      .where(and(eq(inventoryItems.id, id), eq(inventoryItems.userId, request.user.sub)))
+      .run()
     return ok(reply, null, '商品已删除')
   })
 

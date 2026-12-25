@@ -67,6 +67,9 @@ export const series = sqliteTable('series', {
 /** 二次元周边库存台账 */
 export const inventoryItems = sqliteTable('inventory_items', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id),
   ipId: integer('ip_id')
     .notNull()
     .references(() => ips.id),

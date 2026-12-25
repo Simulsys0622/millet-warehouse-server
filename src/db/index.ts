@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS series (
 const createInventoryTableSql = (tableName = 'inventory_items') => `
 CREATE TABLE IF NOT EXISTS ${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   category_id INTEGER NOT NULL REFERENCES categories(id),
   series_id INTEGER REFERENCES series(id),
@@ -373,7 +374,12 @@ function migrateInventorySchemaIfNeeded() {
       names.includes(name)
     )
     const needsImageUrl = !names.includes('image_url')
-    if (removedColumns.length > 0 || needsImageUrl) {
+    const needsUserId = !names.includes('user_id')
+    const ownerId = getDefaultOwnerUserId()
+    const hasNullOwner = needsUserId ? false : !!sqlite
+      .prepare('SELECT 1 FROM inventory_items WHERE user_id IS NULL LIMIT 1')
+      .get()
+    if (removedColumns.length > 0 || needsImageUrl || needsUserId || hasNullOwner) {
       sqlite.transaction(() => {
         for (const columnName of removedColumns) {
           sqlite.exec(`ALTER TABLE inventory_items DROP COLUMN ${columnName}`)
@@ -381,6 +387,10 @@ function migrateInventorySchemaIfNeeded() {
         if (needsImageUrl) {
           sqlite.exec("ALTER TABLE inventory_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
         }
+        if (needsUserId) {
+          sqlite.exec('ALTER TABLE inventory_items ADD COLUMN user_id INTEGER REFERENCES users(id)')
+        }
+        sqlite.prepare('UPDATE inventory_items SET user_id = ? WHERE user_id IS NULL').run(ownerId)
       })()
     }
     return
@@ -395,10 +405,11 @@ function migrateInventorySchemaIfNeeded() {
     sqlite.exec(createInventoryTableSql())
     // 必须在重建 inventory_items 之后、写入角色关联之前建好中间表
     sqlite.exec(createInventoryItemCharactersTableSql)
+    const ownerId = getDefaultOwnerUserId()
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (user_id, ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const row of oldRows) {
@@ -409,6 +420,7 @@ function migrateInventorySchemaIfNeeded() {
       )
       const seriesId = row.series_id == null ? null : Number(row.series_id)
       const result = insert.run(
+        ownerId,
         ipId,
         categoryId,
         seriesId,
@@ -451,6 +463,15 @@ function seedUsers() {
   run()
 }
 
+/** 旧库存没有所有者时，归到管理员账号（没有管理员则归第一个账号） */
+function getDefaultOwnerUserId(): number {
+  const row = sqlite
+    .prepare("SELECT id FROM users ORDER BY CASE WHEN role = 'R_ADMIN' THEN 0 ELSE 1 END, id LIMIT 1")
+    .get() as { id: number } | undefined
+  if (!row) throw new Error('没有可用的用户账号，无法确定库存归属')
+  return row.id
+}
+
 /** 旧库 users 表可能还有 email 字段，自动删除（保留账号数据） */
 function migrateUsersRemoveEmail() {
   const columns = getTableColumns('users')
@@ -461,16 +482,18 @@ function migrateUsersRemoveEmail() {
 
 /** 写入 23 条示例库存，并同步角色关联 */
 function insertSeedInventoryWithCharacters() {
+  const ownerId = getDefaultOwnerUserId()
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (user_id, ip_id, category_id, series_id, sku, price, stock, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
     const categoryId = getCategoryIdByName(item.category)
     const seriesId = getSeriesIdByName(item.series, ipId)
     const result = insert.run(
+      ownerId,
       ipId,
       categoryId,
       seriesId,
@@ -493,6 +516,8 @@ export function initDatabase() {
     undefined
   sqlite.exec(createUsersTableSql)
   migrateUsersRemoveEmail()
+  // 库存需要按用户归属，先保证演示账号已存在，迁移旧库存时才能补 user_id
+  seedUsers()
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
@@ -510,7 +535,6 @@ export function initDatabase() {
   sqlite.exec(createInventoryItemCharactersTableSql)
   ensureCharactersVersionColumn()
   if (isFreshDatabase) ensureDefaultCharacters()
-  seedUsers()
 
   // 只有全新数据库才写入示例库存；用户清空库存后重启不会自动把示例数据灌回来
   if (isFreshDatabase) insertSeedInventoryWithCharacters()
