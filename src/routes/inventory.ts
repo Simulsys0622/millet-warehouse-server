@@ -61,6 +61,16 @@ const stockInSchema = z.object({
     .max(99999, '单次入库数量过大')
 })
 
+const merchPageQuerySchema = z.object({
+  current: z.coerce.number().int().min(1).default(1),
+  size: z.coerce.number().int().min(1).max(100).default(10),
+  keyword: z.string().trim().optional(),
+  ip: z.string().trim().optional(),
+  category: z.string().trim().optional(),
+  series: z.string().trim().optional(),
+  status: z.enum(['on_sale', 'off_shelf']).optional()
+})
+
 /** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
 function baseQuery(userId: number) {
   return db
@@ -309,7 +319,32 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, listInventory(request.user.sub))
   })
 
+  /** 周边管理分页列表：支持关键词 / IP / 品类 / 系列 / 销售状态筛选 */
   app.get('/api/merch', { preHandler: requireAuth }, async (request, reply) => {
+    const query = merchPageQuerySchema.parse(request.query)
+    const keyword = query.keyword?.toLowerCase()
+    const filtered = listArchive(request.user.sub).filter((item) => {
+      if (keyword) {
+        const haystack = `${item.name} ${item.sku} ${item.ip} ${item.role} ${item.note}`.toLowerCase()
+        if (!haystack.includes(keyword)) return false
+      }
+      if (query.ip && item.ip !== query.ip) return false
+      if (query.category && item.category !== query.category) return false
+      if (query.series && item.series !== query.series) return false
+      if (query.status && item.status !== query.status) return false
+      return true
+    })
+    const start = (query.current - 1) * query.size
+    return ok(reply, {
+      items: filtered.slice(start, start + query.size),
+      total: filtered.length,
+      current: query.current,
+      size: query.size
+    })
+  })
+
+  /** 全量周边档案：库存管理的快速入库 / 售罄统计使用 */
+  app.get('/api/merch/all', { preHandler: requireAuth }, async (request, reply) => {
     return ok(reply, listArchive(request.user.sub))
   })
 
