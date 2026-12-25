@@ -13,6 +13,11 @@ const loginSchema = z.object({
 })
 
 const registerSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(2, '用户名长度不能少于 2 个字符')
+    .max(20, '用户名长度不能超过 20 个字符'),
   userName: z
     .string()
     .trim()
@@ -37,7 +42,7 @@ export async function authRoutes(app: FastifyInstance) {
       .values({
         username: body.userName,
         passwordHash: bcrypt.hashSync(body.password, 10),
-        displayName: body.userName,
+        displayName: body.displayName,
         role: 'R_USER',
         createdAt: new Date().toISOString()
       })
