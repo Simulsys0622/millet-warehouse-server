@@ -50,6 +50,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | `User`  | `123456` | `R_USER`  | 小葵（普通用户） |
 
 登录与用户信息的返回结构按前端 Art Design Pro 模板约定：登录返回 `{ token, refreshToken }`，`/api/user/info` 返回 `{ userId, userName, roles, buttons }`。
+`buttons` 现在返回当前角色的按钮权限：`R_SUPER` / `R_ADMIN` 为 `merch:edit`、`merch:delete`、`master-data:edit`、`master-data:delete`；`R_USER` 为空数组。
 前端把 token 原样放在 `Authorization` 请求头（不带 `Bearer ` 前缀），后端两种形式都兼容。
 
 > 上线前请修改默认密码。
@@ -101,6 +102,7 @@ pnpm start      # 运行编译后的 dist/index.js
 - `inventory_items` 是全账号共享的周边档案，通过 `ip_id`、`category_id`、`series_id` 关联字典表；`inventory_stocks` 按 `(user_id, inventory_item_id)` 保存每个账号自己的 `stock`。`GET /api/inventory` 返回全部周边档案，并通过 LEFT JOIN 只带入当前登录账号自己的库存数量；快捷入库只更新当前账号的库存，不会影响其他账号。接口仍返回 `ip` / `category` / `series` / `role` 和 `stock` 字段，兼容前端 `InventoryItem`（价格目前为 REAL 元）。品类 / 系列 / 角色字典仍是公共字典。
 - 前端「库存管理」的库存列表只展示当前账号 `stock > 0` 的周边；`stock = 0` 的档案不会出现在库存列表里，但仍会出现在「周边管理」和「快速入库」选择器中，方便补货。
 - 删除语义：`DELETE /api/inventory/:id` 只删除当前账号自己的 `inventory_stocks` 记录，周边档案仍保留在「周边管理」；只有「周边管理」调用的 `DELETE /api/merch/:id` 才会删除共享档案，并连同所有账号的库存记录一起删除。
+- 权限校验：`PUT /api/inventory/:id` 需要 `merch:edit`，`DELETE /api/merch/:id` 需要 `merch:delete`；资料管理的 `PUT /api/categories/:id`、`PUT /api/series/:id`、`PUT /api/characters/:id` 需要 `master-data:edit`，对应的 `DELETE` 需要 `master-data:delete`。权限不足返回 HTTP 403；新增接口和库存移除 / 入库接口不在这四项权限限制范围内。
 - `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at`；`inventory_stocks` 字段为 `user_id, inventory_item_id, stock, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端动态生成：有关联系列时按「系列 · 品类 · 角色」（例如 `深空映像 · 吧唧 · 千咲`），没有系列时按「品类 · 角色」（例如 `工卡 · 千咲`），角色为空时只用前面部分。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
 - 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。

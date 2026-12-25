@@ -17,7 +17,7 @@ import {
   series as seriesTable
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
-import { requireAuth } from '../plugins/auth.js'
+import { requireAuth, requirePermission } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
 const inventoryInputSchema = z.object({
@@ -283,7 +283,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, findById(inserted.id, request.user.sub), '商品已新增')
   })
 
-  app.put('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.put('/api/inventory/:id', { preHandler: requirePermission('merch:edit') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = inventoryInputSchema.parse(request.body)
     const existing = findById(id, request.user.sub)
@@ -360,7 +360,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
   })
 
   /** 只有周边管理里的删除才会删掉全账号共享的档案（连同所有账号的库存记录） */
-  app.delete('/api/merch/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete('/api/merch/:id', { preHandler: requirePermission('merch:delete') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('周边档案不存在或已被删除')

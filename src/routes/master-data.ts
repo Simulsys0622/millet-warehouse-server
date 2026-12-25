@@ -12,7 +12,7 @@ import {
   series
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
-import { requireAuth } from '../plugins/auth.js'
+import { requireAuth, requirePermission } from '../plugins/auth.js'
 
 const idParamsSchema = z.object({
   id: z
@@ -132,7 +132,10 @@ export async function masterDataRoutes(app: FastifyInstance) {
     return ok(reply, getCategory(inserted.id), '品类已新增')
   })
 
-  app.put('/api/categories/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.put(
+    '/api/categories/:id',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = categoryInputSchema.parse(request.body)
     const existing = getCategory(id)
@@ -149,9 +152,13 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .where(eq(categories.id, id))
       .run()
     return ok(reply, getCategory(id), '品类已保存')
-  })
+    }
+  )
 
-  app.delete('/api/categories/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete(
+    '/api/categories/:id',
+    { preHandler: requirePermission('master-data:delete') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = getCategory(id)
     if (!existing) throw notFound('品类不存在或已被删除')
@@ -170,7 +177,8 @@ export async function masterDataRoutes(app: FastifyInstance) {
 
     db.delete(categories).where(eq(categories.id, id)).run()
     return ok(reply, null, '品类已删除')
-  })
+    }
+  )
 
   /* --------------------------------- 系列 --------------------------------- */
 
@@ -205,7 +213,10 @@ export async function masterDataRoutes(app: FastifyInstance) {
     return ok(reply, getSeries(inserted.id), '系列已新增')
   })
 
-  app.put('/api/series/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.put(
+    '/api/series/:id',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = seriesInputSchema.parse(request.body)
     const existing = getSeries(id)
@@ -240,9 +251,13 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .where(eq(series.id, id))
       .run()
     return ok(reply, getSeries(id), '系列已保存')
-  })
+    }
+  )
 
-  app.delete('/api/series/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete(
+    '/api/series/:id',
+    { preHandler: requirePermission('master-data:delete') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = getSeries(id)
     if (!existing) throw notFound('系列不存在或已被删除')
@@ -255,7 +270,8 @@ export async function masterDataRoutes(app: FastifyInstance) {
 
     db.delete(series).where(eq(series.id, id)).run()
     return ok(reply, null, '系列已删除')
-  })
+    }
+  )
 
   /* --------------------------------- 角色 --------------------------------- */
 
@@ -284,7 +300,10 @@ export async function masterDataRoutes(app: FastifyInstance) {
     return ok(reply, getCharacter(inserted.id), '角色已新增')
   })
 
-  app.put('/api/characters/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.put(
+    '/api/characters/:id',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = characterInputSchema.parse(request.body)
     const existing = getCharacter(id)
@@ -317,9 +336,13 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .where(eq(characters.id, id))
       .run()
     return ok(reply, getCharacter(id), '角色已保存')
-  })
+    }
+  )
 
-  app.delete('/api/characters/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete(
+    '/api/characters/:id',
+    { preHandler: requirePermission('master-data:delete') },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = getCharacter(id)
     if (!existing) throw notFound('角色不存在或已被删除')
@@ -332,5 +355,6 @@ export async function masterDataRoutes(app: FastifyInstance) {
 
     db.delete(characters).where(eq(characters.id, id)).run()
     return ok(reply, null, '角色已删除')
-  })
+    }
+  )
 }

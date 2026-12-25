@@ -45,3 +45,31 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
     return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
   }
 }
+
+export const BUTTON_PERMISSIONS = [
+  'merch:edit',
+  'merch:delete',
+  'master-data:edit',
+  'master-data:delete'
+] as const
+
+export type ButtonPermission = (typeof BUTTON_PERMISSIONS)[number]
+
+/** 管理员 / 超级管理员拥有周边与资料管理的编辑删除权限，普通账号只读 */
+export function getPermissionsForRole(role: string): ButtonPermission[] {
+  return role === 'R_SUPER' || role === 'R_ADMIN' ? [...BUTTON_PERMISSIONS] : []
+}
+
+/** 路由 preHandler：验证登录，并检查对应的按钮级权限 */
+export function requirePermission(permission: ButtonPermission) {
+  return async function permissionGuard(request: FastifyRequest, reply: FastifyReply) {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    }
+    if (!getPermissionsForRole(request.user.role).includes(permission)) {
+      return reply.code(403).send({ code: 403, msg: '当前账号没有执行此操作的权限', data: null })
+    }
+  }
+}
