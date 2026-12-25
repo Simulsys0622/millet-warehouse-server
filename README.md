@@ -66,6 +66,7 @@ pnpm start      # 运行编译后的 dist/index.js
 | ------ | ---------------------------- | -------------------------------------- |
 | GET    | `/api/health`                | 健康检查（无需登录）                   |
 | POST   | `/api/auth/login`            | 登录：`{ userName, password }`         |
+| POST   | `/api/auth/register`         | 注册：`{ userName, password }`，默认角色 `R_USER` |
 | POST   | `/api/auth/logout`           | 退出（语义接口，前端清 token）         |
 | GET    | `/api/user/info`             | 当前用户信息（需登录）                 |
 | GET    | `/api/ips`                   | IP / 作品字典（需登录）                |

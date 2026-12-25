@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { users } from '../db/schema.js'
-import { ok } from '../lib/http.js'
+import { conflict, ok } from '../lib/http.js'
 import { requireAuth } from '../plugins/auth.js'
 
 const loginSchema = z.object({
@@ -12,7 +12,40 @@ const loginSchema = z.object({
   password: z.string().min(1, '请输入密码')
 })
 
+const registerSchema = z.object({
+  userName: z
+    .string()
+    .trim()
+    .min(3, '账号长度不能少于 3 个字符')
+    .max(20, '账号长度不能超过 20 个字符'),
+  password: z.string().min(6, '密码长度不能少于 6 位').max(100, '密码长度不能超过 100 位')
+})
+
 export async function authRoutes(app: FastifyInstance) {
+  /** 注册：新账号默认为普通用户，注册后回登录页手动登录 */
+  app.post('/api/auth/register', async (request, reply) => {
+    const body = registerSchema.parse(request.body)
+    const existing = db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.username}) = ${body.userName.toLowerCase()}`)
+      .get()
+    if (existing) throw conflict('该账号已被注册')
+
+    const inserted = db
+      .insert(users)
+      .values({
+        username: body.userName,
+        passwordHash: bcrypt.hashSync(body.password, 10),
+        displayName: body.userName,
+        role: 'R_USER',
+        createdAt: new Date().toISOString()
+      })
+      .returning({ id: users.id, username: users.username })
+      .get()
+    return ok(reply, { userId: inserted.id, userName: inserted.username }, '注册成功')
+  })
+
   /** 登录：返回 { token, refreshToken }，与前端 src/api/auth.ts 的期望一致 */
   app.post('/api/auth/login', async (request, reply) => {
     const body = loginSchema.parse(request.body)
