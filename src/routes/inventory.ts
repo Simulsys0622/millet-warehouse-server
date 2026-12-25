@@ -141,9 +141,33 @@ function listInventory(userId: number) {
 
 /** 资料管理相关的公共字典一次返回，避免每个页面分别请求 4 个接口 */
 function getReferenceData() {
+  const categoryCountRows = db
+    .select({ categoryId: inventoryItems.categoryId, itemCount: sql<number>`count(*)` })
+    .from(inventoryItems)
+    .groupBy(inventoryItems.categoryId)
+    .all()
+  const seriesCountRows = db
+    .select({ seriesId: inventoryItems.seriesId, itemCount: sql<number>`count(*)` })
+    .from(inventoryItems)
+    .groupBy(inventoryItems.seriesId)
+    .all()
+  const categoryCountMap = new Map(
+    categoryCountRows.map((row) => [row.categoryId, Number(row.itemCount)])
+  )
+  const seriesCountMap = new Map(
+    seriesCountRows
+      .filter((row) => row.seriesId != null)
+      .map((row) => [row.seriesId as number, Number(row.itemCount)])
+  )
+
   return {
     ips: db.select({ id: ips.id, name: ips.name }).from(ips).orderBy(ips.id).all(),
-    series: db.select().from(seriesTable).orderBy(seriesTable.sortOrder, seriesTable.id).all(),
+    series: db
+      .select()
+      .from(seriesTable)
+      .orderBy(seriesTable.sortOrder, seriesTable.id)
+      .all()
+      .map((row) => ({ ...row, itemCount: seriesCountMap.get(row.id) ?? 0 })),
     categories: db
       .select({
         id: categories.id,
@@ -155,7 +179,8 @@ function getReferenceData() {
       })
       .from(categories)
       .orderBy(categories.sortOrder, categories.id)
-      .all(),
+      .all()
+      .map((row) => ({ ...row, itemCount: categoryCountMap.get(row.id) ?? 0 })),
     characters: db
       .select({
         id: characters.id,
