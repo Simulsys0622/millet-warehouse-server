@@ -85,15 +85,17 @@ const inventoryPageQuerySchema = z.object({
 })
 
 function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
-  if (!query.sortBy) return [desc(inventoryItems.id)]
   const direction = query.sortOrder === 'asc' ? asc : desc
+  const sortBy = query.sortBy ?? 'category'
+  if (sortBy === 'category') {
+    return [direction(categories.sortOrder), direction(categories.name), desc(inventoryItems.id)]
+  }
   const sortColumns = {
-    category: categories.name,
     price: inventoryItems.price,
     stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
     status: inventoryItems.status
   }
-  return [direction(sortColumns[query.sortBy]), desc(inventoryItems.id)]
+  return [direction(sortColumns[sortBy]), desc(inventoryItems.id)]
 }
 
 /** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
