@@ -61,7 +61,9 @@ const DEFAULT_SERIES: Array<{
 }> = [
   { code: 'WW-DEEP-SPACE', name: '深空映像', kind: 'normal', sortOrder: 2 },
   { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', kind: 'normal', sortOrder: 11 },
-  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', kind: 'normal', sortOrder: 12 }
+  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', kind: 'normal', sortOrder: 12 },
+  { code: 'WW-XUANFANG', name: '玄方万象', kind: 'normal', sortOrder: 14 },
+  { code: 'WW-STAR-ECHO', name: '星海回响', kind: 'normal', sortOrder: 15 }
 ]
 
 const createUsersTableSql = `
@@ -526,13 +528,13 @@ function migrateUsersRemoveEmail() {
   }
 }
 
-/** 写入 23 条示例库存，并同步角色关联 */
+/** 写入示例库存（16 款《鸣潮》周边），并同步角色关联 */
 function insertSeedInventoryWithCharacters() {
   const ownerId = getDefaultOwnerUserId()
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, price, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertStock = sqlite.prepare(
     'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
@@ -546,6 +548,7 @@ function insertSeedInventoryWithCharacters() {
       categoryId,
       seriesId,
       item.sku,
+      item.imageUrl,
       item.price,
       item.status,
       item.note,
