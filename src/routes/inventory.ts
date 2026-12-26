@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -17,6 +17,7 @@ import {
   series as seriesTable
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { removeUploadIfUnreferenced } from '../lib/uploads.js'
 import { requireAuth, requirePermission } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
@@ -147,6 +148,44 @@ function findById(id: number, userId: number) {
 function listArchive(userId: number) {
   // 新商品排在最前面，和前端新增后的 unshift 保持一致
   return attachRoles(baseQuery(userId).orderBy(desc(inventoryItems.id)).all())
+}
+
+type ArchiveFilters = {
+  keyword?: string
+  ip?: string
+  category?: string
+  series?: string
+}
+
+/** 把列表筛选条件下推到 SQLite，避免先把全部档案加载到 Node.js */
+function buildArchiveConditions(query: ArchiveFilters): SQL[] {
+  const conditions: SQL[] = []
+  if (query.keyword) {
+    const roleNames = sql`coalesce((
+      select group_concat(${characters.name}, ' ')
+      from ${inventoryItemCharacters}
+      inner join ${characters}
+        on ${characters.id} = ${inventoryItemCharacters.characterId}
+      where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
+    ), '')`
+    const displayName = sql`
+      coalesce(${seriesTable.name} || ' · ', '') ||
+      ${categories.name} ||
+      case when ${roleNames} != '' then ' · ' || ${roleNames} else '' end
+    `
+    const haystack = sql`lower(
+      ${displayName} || ' ' ||
+      ${inventoryItems.sku} || ' ' ||
+      ${ips.name} || ' ' ||
+      ${roleNames} || ' ' ||
+      ${inventoryItems.note}
+    )`
+    conditions.push(sql`instr(${haystack}, lower(${query.keyword})) > 0`)
+  }
+  if (query.ip) conditions.push(eq(ips.name, query.ip))
+  if (query.category) conditions.push(eq(categories.name, query.category))
+  if (query.series) conditions.push(eq(seriesTable.name, query.series))
+  return conditions
 }
 
 /** 资料管理相关的公共字典一次返回，避免每个页面分别请求 4 个接口 */
@@ -314,38 +353,75 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, getReferenceData())
   })
 
-  /** 当前账号的库存列表（一次返回全部；搜索筛选分页前端本地完成） */
+  /** 当前账号库存列表：筛选、分页和汇总均由 SQLite 执行 */
   app.get('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
     const query = inventoryPageQuerySchema.parse(request.query)
-    const allArchives = listArchive(request.user.sub)
-    const inventoryRows = allArchives.filter((item) => item.stock > 0)
-    const onSaleInStock = inventoryRows.filter((item) => item.status === 'on_sale')
+    const userId = request.user.sub
+    const summaryRow = db
+      .select({
+        totalSku: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then 1 else 0 end), 0)`,
+        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
+        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
+        totalStock: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then ${inventoryStocks.stock} else 0 end), 0)`,
+        totalValue: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then ${inventoryItems.price} * ${inventoryStocks.stock} else 0 end), 0)`,
+        outCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
+      })
+      .from(inventoryItems)
+      .leftJoin(
+        inventoryStocks,
+        and(
+          eq(inventoryStocks.inventoryItemId, inventoryItems.id),
+          eq(inventoryStocks.userId, userId)
+        )
+      )
+      .get()!
     const summary = {
-      totalSku: inventoryRows.length,
-      onSaleCount: onSaleInStock.length,
-      offShelfCount: inventoryRows.length - onSaleInStock.length,
-      totalStock: inventoryRows.reduce((sum, item) => sum + item.stock, 0),
-      totalValue: inventoryRows.reduce((sum, item) => sum + item.price * item.stock, 0),
-      outCount: allArchives.filter((item) => item.status === 'on_sale' && item.stock <= 0).length
+      totalSku: Number(summaryRow.totalSku),
+      onSaleCount: Number(summaryRow.onSaleCount),
+      offShelfCount: Number(summaryRow.offShelfCount),
+      totalStock: Number(summaryRow.totalStock),
+      totalValue: Number(summaryRow.totalValue),
+      outCount: Number(summaryRow.outCount)
     }
-    const keyword = query.keyword?.toLowerCase()
-    const filtered = inventoryRows.filter((item) => {
-      if (keyword) {
-        const haystack = `${item.name} ${item.sku} ${item.ip} ${item.role} ${item.note}`.toLowerCase()
-        if (!haystack.includes(keyword)) return false
-      }
-      if (query.ip && item.ip !== query.ip) return false
-      if (query.category && item.category !== query.category) return false
-      if (query.series && item.series !== query.series) return false
-      if (query.level === 'out') return false
-      if (query.level === 'ok' && item.status !== 'on_sale') return false
-      if (query.level === 'off' && item.status !== 'off_shelf') return false
-      return true
-    })
+    const conditions = buildArchiveConditions(query)
+    if (query.level === 'out') {
+      conditions.push(
+        eq(inventoryItems.status, 'on_sale'),
+        sql`coalesce(${inventoryStocks.stock}, 0) <= 0`
+      )
+    } else {
+      conditions.push(sql`coalesce(${inventoryStocks.stock}, 0) > 0`)
+      if (query.level === 'ok') conditions.push(eq(inventoryItems.status, 'on_sale'))
+      if (query.level === 'off') conditions.push(eq(inventoryItems.status, 'off_shelf'))
+    }
+    const where = and(...conditions)
     const start = (query.current - 1) * query.size
+    const count = db
+      .select({ total: sql<number>`count(*)` })
+      .from(inventoryItems)
+      .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
+      .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .leftJoin(
+        inventoryStocks,
+        and(
+          eq(inventoryStocks.inventoryItemId, inventoryItems.id),
+          eq(inventoryStocks.userId, userId)
+        )
+      )
+      .where(where)
+      .get()
+    const items = attachRoles(
+      baseQuery(userId)
+        .where(where)
+        .orderBy(desc(inventoryItems.id))
+        .limit(query.size)
+        .offset(start)
+        .all()
+    )
     return ok(reply, {
-      items: filtered.slice(start, start + query.size),
-      total: filtered.length,
+      items,
+      total: Number(count?.total ?? 0),
       current: query.current,
       size: query.size,
       summary
@@ -355,22 +431,29 @@ export async function inventoryRoutes(app: FastifyInstance) {
   /** 周边管理分页列表：支持关键词 / IP / 品类 / 系列 / 销售状态筛选 */
   app.get('/api/merch', { preHandler: requireAuth }, async (request, reply) => {
     const query = merchPageQuerySchema.parse(request.query)
-    const keyword = query.keyword?.toLowerCase()
-    const filtered = listArchive(request.user.sub).filter((item) => {
-      if (keyword) {
-        const haystack = `${item.name} ${item.sku} ${item.ip} ${item.role} ${item.note}`.toLowerCase()
-        if (!haystack.includes(keyword)) return false
-      }
-      if (query.ip && item.ip !== query.ip) return false
-      if (query.category && item.category !== query.category) return false
-      if (query.series && item.series !== query.series) return false
-      if (query.status && item.status !== query.status) return false
-      return true
-    })
+    const conditions = buildArchiveConditions(query)
+    if (query.status) conditions.push(eq(inventoryItems.status, query.status))
+    const where = and(...conditions)
     const start = (query.current - 1) * query.size
+    const count = db
+      .select({ total: sql<number>`count(*)` })
+      .from(inventoryItems)
+      .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
+      .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .where(where)
+      .get()
+    const items = attachRoles(
+      baseQuery(request.user.sub)
+        .where(where)
+        .orderBy(desc(inventoryItems.id))
+        .limit(query.size)
+        .offset(start)
+        .all()
+    )
     return ok(reply, {
-      items: filtered.slice(start, start + query.size),
-      total: filtered.length,
+      items,
+      total: Number(count?.total ?? 0),
       current: query.current,
       size: query.size
     })
@@ -455,10 +538,11 @@ export async function inventoryRoutes(app: FastifyInstance) {
           : ensureSeriesExists(inputSeriesId, ipId)
 
     const now = new Date().toISOString()
+    const nextImageUrl = imageUrl === undefined ? existing.imageUrl : imageUrl
     db.update(inventoryItems)
       .set({
         ...fields,
-        imageUrl: imageUrl === undefined ? existing.imageUrl : imageUrl,
+        imageUrl: nextImageUrl,
         ipId,
         categoryId,
         seriesId,
@@ -468,6 +552,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .run()
     setAccountStock(request.user.sub, id, stock, now)
     syncItemCharacters(id, ipId, roleText)
+    if (existing.imageUrl !== nextImageUrl) removeUploadIfUnreferenced(existing.imageUrl)
 
     return ok(reply, findById(id, request.user.sub), '库存信息已保存')
   })
@@ -509,6 +594,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     if (!existing) throw notFound('周边档案不存在或已被删除')
     db.delete(inventoryStocks).where(eq(inventoryStocks.inventoryItemId, id)).run()
     db.delete(inventoryItems).where(eq(inventoryItems.id, id)).run()
+    removeUploadIfUnreferenced(existing.imageUrl)
     return ok(reply, null, '周边档案已删除')
   })
 

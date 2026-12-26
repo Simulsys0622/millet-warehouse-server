@@ -12,6 +12,7 @@ import { inventoryRoutes } from './routes/inventory.js'
 import { masterDataRoutes } from './routes/master-data.js'
 import { uploadRoutes } from './routes/uploads.js'
 import { AppError } from './lib/http.js'
+import { cleanupOrphanedUploads } from './lib/uploads.js'
 
 export async function buildApp() {
   initDatabase()
@@ -63,6 +64,9 @@ export async function buildApp() {
 
   // 商品图片等业务文件由后端托管；/api/uploads/... 沿用现有 /api 代理，无需额外反代规则
   fs.mkdirSync(env.uploadDir, { recursive: true })
+  const cleanup = cleanupOrphanedUploads()
+  if (cleanup.deleted > 0) app.log.info({ count: cleanup.deleted }, 'Removed orphaned uploaded images')
+  if (cleanup.failed > 0) app.log.warn({ count: cleanup.failed }, 'Some orphaned images could not be removed')
   await app.register(fastifyStatic, {
     root: env.uploadDir,
     prefix: '/api/uploads/'
