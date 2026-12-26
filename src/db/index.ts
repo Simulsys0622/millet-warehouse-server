@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS inventory_stocks (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
   stock INTEGER NOT NULL DEFAULT 0,
+  in_inventory INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, inventory_item_id)
 );`
@@ -446,6 +447,21 @@ function migrateInventorySchemaIfNeeded() {
   })()
 }
 
+/**
+ * 给旧版 inventory_stocks 补 in_inventory 列。
+ * 旧数据中 stock > 0 的记录视为已加入库存列表；stock = 0 的历史占位记录保持未加入，
+ * 避免公共周边档案在从未入库时就被统计成“售罄”。
+ */
+function ensureInventoryStockTrackingColumn() {
+  const columns = getTableColumns('inventory_stocks')
+  if (!columns.some((column) => column.name === 'in_inventory')) {
+    sqlite.exec('ALTER TABLE inventory_stocks ADD COLUMN in_inventory INTEGER NOT NULL DEFAULT 0')
+  }
+  sqlite
+    .prepare('UPDATE inventory_stocks SET in_inventory = 1 WHERE stock > 0 AND in_inventory = 0')
+    .run()
+}
+
 /** 上一版库存按账号归属：把库存数量搬到 inventory_stocks，并移除旧的 user_id / stock 列 */
 function migrateInventoryStocksFromLegacyColumns() {
   const names = getTableColumns('inventory_items').map((column) => column.name)
@@ -526,17 +542,13 @@ function migrateUsersRemoveEmail() {
   }
 }
 
-/** 写入示例库存（16 款《鸣潮》周边），并同步角色关联 */
+/** 写入示例周边档案（16 款《鸣潮》周边），并同步角色关联；不默认加入任何账号的库存列表 */
 function insertSeedInventoryWithCharacters() {
-  const ownerId = getDefaultOwnerUserId()
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
       (ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
-  const insertStock = sqlite.prepare(
-    'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
-  )
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
     const categoryId = getCategoryIdByName(item.category)
@@ -554,7 +566,6 @@ function insertSeedInventoryWithCharacters() {
       item.updatedAt
     )
     const itemId = Number(result.lastInsertRowid)
-    insertStock.run(ownerId, itemId, item.stock, item.updatedAt)
     syncItemCharacters(itemId, ipId, item.role)
   }
 }
@@ -580,6 +591,7 @@ export function initDatabase() {
     ensureDefaultSeries()
   }
   migrateInventorySchemaIfNeeded()
+  ensureInventoryStockTrackingColumn()
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
   sqlite.exec(createInventoryItemCharactersTableSql)

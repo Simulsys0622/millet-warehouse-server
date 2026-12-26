@@ -96,6 +96,8 @@ export const inventoryStocks = sqliteTable(
       .notNull()
       .references(() => inventoryItems.id, { onDelete: 'cascade' }),
     stock: integer('stock').notNull().default(0),
+    /** 1 表示该商品已加入当前账号的库存列表（库存为 0 时仍保留，用于售罄统计） */
+    inInventory: integer('in_inventory').notNull().default(0),
     updatedAt: text('updated_at').notNull()
   },
   (table) => [primaryKey({ columns: [table.userId, table.inventoryItemId] })]

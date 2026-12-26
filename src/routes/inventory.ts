@@ -244,20 +244,33 @@ function getReferenceData() {
   }
 }
 
-/** 写入某个账号自己的库存数量；档案本身是全账号共享的 */
+/**
+ * 写入某个账号自己的库存数量；档案本身是全账号共享的。
+ * 只有库存 > 0 或已经在当前账号库存列表里的商品才保留库存记录，
+ * 尚未入库的公共周边档案即使编辑时库存填 0，也不会自动加入当前账号库存。
+ */
 function setAccountStock(userId: number, itemId: number, stock: number, updatedAt: string) {
   const existing = db
-    .select({ inventoryItemId: inventoryStocks.inventoryItemId })
+    .select({
+      inventoryItemId: inventoryStocks.inventoryItemId,
+      inInventory: inventoryStocks.inInventory
+    })
     .from(inventoryStocks)
     .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
     .get()
   if (existing) {
     db.update(inventoryStocks)
-      .set({ stock, updatedAt })
+      .set({
+        stock,
+        inInventory: existing.inInventory === 1 || stock > 0 ? 1 : 0,
+        updatedAt
+      })
       .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
       .run()
-  } else {
-    db.insert(inventoryStocks).values({ userId, inventoryItemId: itemId, stock, updatedAt }).run()
+  } else if (stock > 0) {
+    db.insert(inventoryStocks)
+      .values({ userId, inventoryItemId: itemId, stock, inInventory: 1, updatedAt })
+      .run()
   }
 }
 
@@ -359,12 +372,12 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const userId = request.user.sub
     const summaryRow = db
       .select({
-        totalSku: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then 1 else 0 end), 0)`,
-        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
-        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
-        totalStock: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then ${inventoryStocks.stock} else 0 end), 0)`,
-        totalValue: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) > 0 then ${inventoryItems.price} * ${inventoryStocks.stock} else 0 end), 0)`,
-        outCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.stock}, 0) <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
+        totalSku: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then 1 else 0 end), 0)`,
+        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
+        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
+        totalStock: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then ${inventoryStocks.stock} else 0 end), 0)`,
+        totalValue: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then ${inventoryItems.price} * ${inventoryStocks.stock} else 0 end), 0)`,
+        outCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
       })
       .from(inventoryItems)
       .leftJoin(
@@ -387,10 +400,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
     if (query.level === 'out') {
       conditions.push(
         eq(inventoryItems.status, 'on_sale'),
-        sql`coalesce(${inventoryStocks.stock}, 0) <= 0`
+        eq(inventoryStocks.inInventory, 1),
+        sql`${inventoryStocks.stock} <= 0`
       )
     } else {
-      conditions.push(sql`coalesce(${inventoryStocks.stock}, 0) > 0`)
+      conditions.push(
+        eq(inventoryStocks.inInventory, 1),
+        sql`${inventoryStocks.stock} > 0`
+      )
       if (query.level === 'ok') conditions.push(eq(inventoryItems.status, 'on_sale'))
       if (query.level === 'off') conditions.push(eq(inventoryItems.status, 'off_shelf'))
     }

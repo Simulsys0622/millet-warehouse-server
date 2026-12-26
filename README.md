@@ -100,17 +100,17 @@ pnpm start      # 运行编译后的 dist/index.js
 
 - 数据库文件：`data/millet-warehouse.db`，SQLite 已开启 `journal_mode=WAL`、`busy_timeout=5000`。
 - 当前 8 张业务表：`users`、`ips`、`categories`（`parent_id` 自关联）、`characters`、`series`、`inventory_items`（周边档案）、`inventory_stocks`（账号库存数量）、`inventory_item_characters`（商品-角色多对多）。
-- `inventory_items` 是全账号共享的周边档案，通过 `ip_id`、`category_id`、`series_id` 关联字典表；`inventory_stocks` 按 `(user_id, inventory_item_id)` 保存每个账号自己的 `stock`。两个列表接口返回的是两套列表数据：`GET /api/inventory` 按当前账号 `stock > 0` 的记录做服务端筛选 / 分页，并附带库存汇总 `summary`；`GET /api/merch` 按筛选条件分页返回共享周边档案，并用 LEFT JOIN 带入当前账号库存用于展示；`GET /api/merch/all` 才返回全量明细。快捷入库只更新当前账号的库存，不会影响其他账号。接口仍返回 `ip` / `category` / `series` / `role` 和 `stock` 字段，兼容前端 `InventoryItem`（价格目前为 REAL 元）。品类 / 系列 / 角色字典仍是公共字典。
-- 前端「库存管理」和「快速入库」使用库存列表 / 周边档案列表两套状态；`stock = 0` 的档案不会出现在库存管理里，但仍会出现在「周边管理」和「快速入库」选择器中，方便补货。
-- 删除语义：`DELETE /api/inventory/:id` 只删除当前账号自己的 `inventory_stocks` 记录，周边档案仍保留在「周边管理」；只有「周边管理」调用的 `DELETE /api/merch/:id` 才会删除共享档案，并连同所有账号的库存记录一起删除。
+- `inventory_items` 是全账号共享的周边档案（公共商品目录，不代表当前账号拥有），通过 `ip_id`、`category_id`、`series_id` 关联字典表；`inventory_stocks` 按 `(user_id, inventory_item_id)` 保存每个账号自己的库存记录，其中 `in_inventory = 1` 表示该商品已加入当前账号库存列表。两个列表接口返回的是两套列表数据：`GET /api/inventory` 默认按当前账号已加入列表且 `stock > 0` 的记录做服务端筛选 / 分页，并附带库存汇总 `summary`；`level=out` 只查当前账号已加入列表、在售且库存为 0 的售罄商品；`outCount` 也只统计这类商品，从没入库过的公共档案不计入售罄。`GET /api/merch` 按筛选条件分页返回共享周边档案，并用 LEFT JOIN 带入当前账号库存用于展示；`GET /api/merch/all` 才返回全量明细。快捷入库只更新当前账号的库存，不会影响其他账号。接口仍返回 `ip` / `category` / `series` / `role` 和 `stock` 字段，兼容前端 `InventoryItem`（价格目前为 REAL 元）。品类 / 系列 / 角色字典仍是公共字典。
+- 前端「库存管理」和「快速入库」使用库存列表 / 周边档案列表两套状态；加入当前账号库存列表后库存清零仍保留在列表中用于售罄统计；未加入列表或 `stock = 0` 的商品默认不显示在库存管理里，但仍会出现在「周边管理」和「快速入库」选择器中，方便入库。
+- 删除语义：`DELETE /api/inventory/:id` 只删除当前账号自己的 `inventory_stocks` 记录（即从当前账号库存列表移除），周边档案仍保留在「周边管理」；只有「周边管理」调用的 `DELETE /api/merch/:id` 才会删除共享档案，并连同所有账号的库存记录一起删除。
 - 权限校验：`POST /api/inventory` 需要 `merch:add`，`PUT /api/inventory/:id` 需要 `merch:edit`，`DELETE /api/merch/:id` 需要 `merch:delete`；资料管理的 `POST /api/categories`、`PUT /api/categories/:id`、`POST /api/series`、`PUT /api/series/:id`、`POST /api/characters`、`PUT /api/characters/:id` 需要 `master-data:add` / `master-data:edit`，对应的 `DELETE` 需要 `master-data:delete`。权限不足返回 HTTP 403；库存移除 / 入库接口不在这六项权限限制范围内。
-- `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at`；`inventory_stocks` 字段为 `user_id, inventory_item_id, stock, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端动态生成：有关联系列时按「系列 · 品类 · 角色」（例如 `深空映像 · 吧唧 · 千咲`），没有系列时按「品类 · 角色」（例如 `工卡 · 千咲`），角色为空时只用前面部分。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
+- `inventory_items` 字段为 `id, ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at`；`inventory_stocks` 字段为 `user_id, inventory_item_id, stock, in_inventory, updated_at`。数据库不再存 `name`；接口返回的 `name` 由后端动态生成：有关联系列时按「系列 · 品类 · 角色」（例如 `深空映像 · 吧唧 · 千咲`），没有系列时按「品类 · 角色」（例如 `工卡 · 千咲`），角色为空时只用前面部分。`image_url` 是选填的商品图片链接（列表封面），不填时前端使用品类默认图标。
 - 商品图片不放前端仓库，统一放在后端 `uploads/merch/` 目录（`uploads/` 根目录可用 `UPLOAD_DIR` 配置）；后端用 `@fastify/static` 把它挂到 `/api/uploads/` 下，例如 `/api/uploads/merch/chisa.webp`。前端新增/编辑周边时选择本地图片（JPG/PNG/WebP/GIF，≤5MB）调用 `POST /api/uploads/image` 上传，接口返回 `{ url }` 自动填入 `imageUrl`；备份时记得把 `uploads/` 一起备份。
 - 新增/编辑商品可传 `imageUrl`（以 `http://`、`https://` 或 `/` 开头，最多 500 字符，可为空）；不传时新建为空、更新则保留原值。
 - 初始 `ips` 为「鸣潮」「明日方舟」；`categories` 当前为：吧唧（通用徽章品类）、亚克力立牌、亚克力摆件、工卡、套组（均无父类）；`series` 已包含头像双闪、鎏金浮影、深空映像，以及其他示例系列。
 - 用户清空 `inventory_items` 后重启后端不会自动重新灌入示例库存；只有全新数据库首次启动时才写入示例数据（重置示例数据功能已移除）。品类 / 系列 / 角色等默认字典同样只在全新库首次启动时写入，之后用户删除的条目不会被重启补回。
 - `characters` 已补齐《鸣潮》1.0–4.0 全部实装共鸣者共 63 条（含漂泊者·衍射/湮灭/气动/导电四种形态，字段 `version` 记录实装版本）；启动时会自动补全缺失角色并更新版本/排序。
-- `inventory_items` 默认 23 条示例数据全部是《鸣潮》周边，周边档案全账号共享；示例库存数量归管理员账号（`inventory_stocks`），其他账号看到同样的周边档案但初始库存数量为 0。商品已分配系列并用 `inventory_item_characters` 关联角色。
+- `inventory_items` 默认 16 条示例数据全部是《鸣潮》周边，周边档案全账号共享；种子数据只建立公共档案，不默认加入任何账号的库存列表，初始库存数量均为 0。商品已分配系列并用 `inventory_item_characters` 关联角色。
 - 新增商品时如果填写了不存在的 IP 名称，后端会自动在 `ips` 表建档；`role` 字段传「今汐 / 守岸人」会拆分写入角色字典和中间表。`category` 必须传末级子类名称，`seriesId` 为可选。请求不再需要 `name`（传了也会被忽略）。
 - 新增商品**不需要传 `sku`**：SKU 由后端自动生成（`MW-` 开头）。编辑商品时保留原 SKU。
 - 每日备份示例（任选其一）：
