@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -79,8 +79,22 @@ const inventoryPageQuerySchema = z.object({
   ip: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
-  level: z.enum(['ok', 'out', 'off']).optional()
+  level: z.enum(['ok', 'out', 'off']).optional(),
+  sortBy: z.enum(['category', 'price', 'stock', 'status']).optional(),
+  sortOrder: z.enum(['asc', 'desc']).optional()
 })
+
+function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
+  if (!query.sortBy) return [desc(inventoryItems.id)]
+  const direction = query.sortOrder === 'asc' ? asc : desc
+  const sortColumns = {
+    category: categories.name,
+    price: inventoryItems.price,
+    stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
+    status: inventoryItems.status
+  }
+  return [direction(sortColumns[query.sortBy]), desc(inventoryItems.id)]
+}
 
 /** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
 function baseQuery(userId: number) {
@@ -432,7 +446,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const items = attachRoles(
       baseQuery(userId)
         .where(where)
-        .orderBy(desc(inventoryItems.id))
+        .orderBy(...getInventoryOrderBy(query))
         .limit(query.size)
         .offset(start)
         .all()
