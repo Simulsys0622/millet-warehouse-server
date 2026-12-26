@@ -30,7 +30,7 @@ pnpm dev
 
 - API 地址：<http://127.0.0.1:8000>
 - 健康检查：`GET http://127.0.0.1:8000/api/health`
-- 首次启动会自动创建 `data/millet-warehouse.db`、建立数据表，并写入演示账号、默认 IP 字典和 23 条《鸣潮》示例库存。
+- 首次启动会自动创建 `data/millet-warehouse.db`、建立数据表，并写入默认管理员账号、默认 IP 字典和《鸣潮》示例库存。
 
 常用脚本：
 
@@ -41,13 +41,11 @@ pnpm build      # 编译到 dist/
 pnpm start      # 运行编译后的 dist/index.js
 ```
 
-## 演示账号
+## 默认账号
 
-| 账号    | 密码   | 角色      | 说明           |
-| ------- | ------ | --------- | -------------- |
-| `Super` | `123456` | `R_SUPER` | 星野店长       |
-| `Admin` | `123456` | `R_ADMIN` | 仓库管理员     |
-| `User`  | `123456` | `R_USER`  | 小葵（普通用户） |
+| 账号    | 密码   | 角色      | 说明       |
+| ------- | ------ | --------- | ---------- |
+| `admin` | `123456` | `R_ADMIN` | 仓库管理员 |
 
 登录与用户信息的返回结构按前端 Art Design Pro 模板约定：登录返回 `{ token, refreshToken }`，`/api/user/info` 返回 `{ userId, userName, roles, buttons }`。
 `buttons` 现在返回当前角色的按钮权限：`R_SUPER` / `R_ADMIN` 为 `merch:add`、`merch:edit`、`merch:delete`、`master-data:add`、`master-data:edit`、`master-data:delete`；`R_USER` 为空数组。

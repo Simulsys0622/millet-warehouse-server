@@ -492,11 +492,9 @@ function seedUsers() {
   }
   if (count > 0) return
 
-  // 演示账号，密码统一为 123456（上线前请修改）
+  // 默认管理员账号（上线前请修改密码）
   const defaultUsers = [
-    { username: 'Super', displayName: '星野店长', role: 'R_SUPER' },
-    { username: 'Admin', displayName: '仓库管理员', role: 'R_ADMIN' },
-    { username: 'User', displayName: '小葵', role: 'R_USER' }
+    { username: 'admin', displayName: '仓库管理员', role: 'R_ADMIN' }
   ]
   const passwordHash = bcrypt.hashSync('123456', 10)
   const insert = sqlite.prepare(
@@ -561,14 +559,14 @@ function insertSeedInventoryWithCharacters() {
   }
 }
 
-/** 建表 + 数据迁移 + 首次启动时写入演示账号、字典和 23 条《鸣潮》示例库存 */
+/** 建表 + 数据迁移 + 首次启动时写入默认管理员、字典和示例库存 */
 export function initDatabase() {
   const hadInventoryTable =
     sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'").get() !==
     undefined
   sqlite.exec(createUsersTableSql)
   migrateUsersRemoveEmail()
-  // 库存需要按用户归属，先保证演示账号已存在，迁移旧库存时才能补 user_id
+  // 库存需要按用户归属，先保证默认管理员账号已存在，迁移旧库存时才能补 user_id
   seedUsers()
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
