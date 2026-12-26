@@ -67,6 +67,7 @@ const merchPageQuerySchema = z.object({
   size: z.coerce.number().int().min(1).max(100).default(10),
   keyword: z.string().trim().optional(),
   ip: z.string().trim().optional(),
+  role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
   status: z.enum(['on_sale', 'off_shelf']).optional()
@@ -77,6 +78,7 @@ const inventoryPageQuerySchema = z.object({
   size: z.coerce.number().int().min(1).max(100).default(10),
   keyword: z.string().trim().optional(),
   ip: z.string().trim().optional(),
+  role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
   level: z.enum(['ok', 'out', 'off']).optional(),
@@ -170,6 +172,7 @@ function listArchive(userId: number) {
 type ArchiveFilters = {
   keyword?: string
   ip?: string
+  role?: string
   category?: string
   series?: string
 }
@@ -178,28 +181,24 @@ type ArchiveFilters = {
 function buildArchiveConditions(query: ArchiveFilters): SQL[] {
   const conditions: SQL[] = []
   if (query.keyword) {
-    const roleNames = sql`coalesce((
-      select group_concat(${characters.name}, ' ')
+    const displayName = sql`
+      coalesce(${seriesTable.name} || ' · ', '') ||
+      ${categories.name}
+    `
+    const haystack = sql`lower(${displayName})`
+    conditions.push(sql`instr(${haystack}, lower(${query.keyword})) > 0`)
+  }
+  if (query.ip) conditions.push(eq(ips.name, query.ip))
+  if (query.role) {
+    conditions.push(sql`exists (
+      select 1
       from ${inventoryItemCharacters}
       inner join ${characters}
         on ${characters.id} = ${inventoryItemCharacters.characterId}
       where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
-    ), '')`
-    const displayName = sql`
-      coalesce(${seriesTable.name} || ' · ', '') ||
-      ${categories.name} ||
-      case when ${roleNames} != '' then ' · ' || ${roleNames} else '' end
-    `
-    const haystack = sql`lower(
-      ${displayName} || ' ' ||
-      ${inventoryItems.sku} || ' ' ||
-      ${ips.name} || ' ' ||
-      ${roleNames} || ' ' ||
-      ${inventoryItems.note}
-    )`
-    conditions.push(sql`instr(${haystack}, lower(${query.keyword})) > 0`)
+        and ${characters.name} = ${query.role}
+    )`)
   }
-  if (query.ip) conditions.push(eq(ips.name, query.ip))
   if (query.category) conditions.push(eq(categories.name, query.category))
   if (query.series) conditions.push(eq(seriesTable.name, query.series))
   return conditions
