@@ -88,6 +88,7 @@ function baseQuery(userId: number) {
     .select({
       ...getTableColumns(inventoryItems),
       stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
+      inInventory: sql<number>`coalesce(${inventoryStocks.inInventory}, 0)`,
       ip: ips.name,
       category: categories.name,
       series: seriesTable.name
