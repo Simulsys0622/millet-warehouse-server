@@ -98,6 +98,30 @@ function getCategoryNameOrder() {
   return sql<number>`case ${categories.name} ${sql.join(cases, sql` `)} else ${names.length} end`
 }
 
+/**
+ * 系列按后台维护的 sort_order 升序排列，无系列的商品排在同品类最后。
+ */
+function getSeriesOrderBy(): SQL[] {
+  return [
+    sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
+    asc(seriesTable.sortOrder),
+    asc(seriesTable.id)
+  ]
+}
+
+/**
+ * 按角色实装先后排序：取商品关联角色中最小的 sort_order（先出的角色放前面），
+ * 多角色商品按最先实装的角色定位，没有关联角色的商品排在同品类最后。
+ */
+function getCharacterReleaseOrder() {
+  return sql<number>`coalesce((
+    select min(c.sort_order)
+    from inventory_item_characters ic
+    inner join characters c on c.id = ic.character_id
+    where ic.inventory_item_id = inventory_items.id
+  ), 2147483647)`
+}
+
 function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
   const direction = query.sortOrder === 'desc' ? desc : asc
   const sortBy = query.sortBy ?? 'category'
@@ -107,6 +131,8 @@ function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
     return [
       categoryDirection(getCategoryNameOrder()),
       categoryDirection(categories.name),
+      ...getSeriesOrderBy(),
+      asc(getCharacterReleaseOrder()),
       desc(inventoryItems.id)
     ]
   }
@@ -500,6 +526,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
         .orderBy(
           asc(getCategoryNameOrder()),
           asc(categories.name),
+          ...getSeriesOrderBy(),
+          asc(getCharacterReleaseOrder()),
           desc(inventoryItems.id)
         )
         .limit(query.size)
