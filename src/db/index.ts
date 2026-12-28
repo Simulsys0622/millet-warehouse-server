@@ -327,11 +327,15 @@ function getOrCreateCharacterId(ipId: number, name: string): number {
     .prepare('SELECT id FROM characters WHERE ip_id = ? AND name = ?')
     .get(ipId, name) as { id: number } | undefined
   if (existing) return existing.id
+  // 新增周边时自动补建的角色排在同 IP 已有角色之后，避免以 sort_order=0 冲到最前面
+  const next = sqlite
+    .prepare('SELECT coalesce(max(sort_order), 0) + 1 AS sortOrder FROM characters WHERE ip_id = ?')
+    .get(ipId) as { sortOrder: number }
   const result = sqlite
     .prepare(
-      'INSERT INTO characters (ip_id, name, sort_order, is_active, created_at) VALUES (?, ?, 0, 1, ?)'
+      'INSERT INTO characters (ip_id, name, sort_order, is_active, created_at) VALUES (?, ?, ?, 1, ?)'
     )
-    .run(ipId, name, new Date().toISOString())
+    .run(ipId, name, next.sortOrder, new Date().toISOString())
   return Number(result.lastInsertRowid)
 }
 

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
+import { pinyin } from 'pinyin-pro'
 import {
   db,
   getOrCreateIpId,
@@ -86,20 +87,28 @@ const inventoryPageQuerySchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
-const zhNameCollator = new Intl.Collator('zh-CN', { sensitivity: 'base' })
+/** 生成拼音/字母排序键：汉字转无声调拼音，英文按字母比较，避免多音字和英文混排错位 */
+function getPinyinKey(name: string) {
+  return pinyin(name, { toneType: 'none', type: 'array', nonZh: 'consecutive' })
+    .map((part) => part.toLowerCase())
+    .join(' ')
+}
 
 /** 按中文名称生成品类排序表达式，避免依赖品类的 sort_order 配置 */
 function getCategoryNameOrder() {
   const names = [...new Set(
     db.select({ name: categories.name }).from(categories).all().map((row) => row.name)
-  )].sort((a, b) => zhNameCollator.compare(a, b))
+  )]
+    .map((name) => ({ name, key: getPinyinKey(name) }))
+    .sort((a, b) => (a.key === b.key ? a.name.localeCompare(b.name) : a.key < b.key ? -1 : 1))
+    .map((item) => item.name)
   if (names.length === 0) return sql<number>`0`
   const cases = names.map((name, index) => sql`when ${name} then ${index}`)
   return sql<number>`case ${categories.name} ${sql.join(cases, sql` `)} else ${names.length} end`
 }
 
 /**
- * 系列按后台维护的 sort_order 升序排列，无系列的商品排在同品类最后。
+ * 系列按后台维护的 sort_order 升序排列，无系列的商品排在同角色最后。
  */
 function getSeriesOrderBy(): SQL[] {
   return [
@@ -110,16 +119,27 @@ function getSeriesOrderBy(): SQL[] {
 }
 
 /**
- * 按角色实装先后排序：取商品关联角色中最小的 sort_order（先出的角色放前面），
- * 多角色商品按最先实装的角色定位，没有关联角色的商品排在同品类最后。
+ * 按角色实装版本倒序排列：版本靠后的角色放前面（sort_order 降序，同分按角色 id 降序），
+ * 多角色商品按其中版本最靠后的角色定位；没有关联角色的商品为 NULL，降序时自然排在最后。
  */
-function getCharacterReleaseOrder() {
-  return sql<number>`coalesce((
-    select min(c.sort_order)
+function getCharacterOrderBy(): SQL[] {
+  const latestSortOrder = sql<number>`(
+    select c.sort_order
     from inventory_item_characters ic
     inner join characters c on c.id = ic.character_id
     where ic.inventory_item_id = inventory_items.id
-  ), 2147483647)`
+    order by c.sort_order desc, c.id desc
+    limit 1
+  )`
+  const latestCharacterId = sql<number>`(
+    select c.id
+    from inventory_item_characters ic
+    inner join characters c on c.id = ic.character_id
+    where ic.inventory_item_id = inventory_items.id
+    order by c.sort_order desc, c.id desc
+    limit 1
+  )`
+  return [desc(latestSortOrder), desc(latestCharacterId)]
 }
 
 function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
@@ -131,8 +151,8 @@ function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
     return [
       categoryDirection(getCategoryNameOrder()),
       categoryDirection(categories.name),
+      ...getCharacterOrderBy(),
       ...getSeriesOrderBy(),
-      asc(getCharacterReleaseOrder()),
       desc(inventoryItems.id)
     ]
   }
@@ -209,8 +229,18 @@ function findById(id: number, userId: number) {
 
 /** 周边管理列表：全账号共享的周边档案（stock 为当前账号库存，仅用于展示） */
 function listArchive(userId: number) {
-  // 新商品排在最前面，和前端新增后的 unshift 保持一致
-  return attachRoles(baseQuery(userId).orderBy(desc(inventoryItems.id)).all())
+  // 与周边管理列表保持同一顺序：品类 → 角色版本倒序 → 系列 → 新建 ID 倒序
+  return attachRoles(
+    baseQuery(userId)
+      .orderBy(
+        asc(getCategoryNameOrder()),
+        asc(categories.name),
+        ...getCharacterOrderBy(),
+        ...getSeriesOrderBy(),
+        desc(inventoryItems.id)
+      )
+      .all()
+  )
 }
 
 type ArchiveFilters = {
@@ -526,8 +556,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
         .orderBy(
           asc(getCategoryNameOrder()),
           asc(categories.name),
+          ...getCharacterOrderBy(),
           ...getSeriesOrderBy(),
-          asc(getCharacterReleaseOrder()),
           desc(inventoryItems.id)
         )
         .limit(query.size)
