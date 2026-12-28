@@ -47,7 +47,6 @@ export const characters = sqliteTable('characters', {
 
 /**
  * 系列 / 主题 / 联动
- * kind: normal 普通系列 / collab 联动 / limited 限定 / event 活动快闪
  */
 export const series = sqliteTable('series', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -56,7 +55,6 @@ export const series = sqliteTable('series', {
     .references(() => ips.id),
   name: text('name').notNull(),
   code: text('code').notNull().unique(),
-  kind: text('kind').notNull().default('normal'),
   partnerName: text('partner_name'),
   releaseDate: text('release_date'),
   sortOrder: integer('sort_order').notNull().default(0),

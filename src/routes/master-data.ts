@@ -32,7 +32,6 @@ const categoryInputSchema = z.object({
 const seriesInputSchema = z.object({
   ipId: z.number().int().positive('请选择所属 IP'),
   name: z.string().trim().min(1, '请输入系列名称').max(60, '系列名称最多 60 个字符'),
-  kind: z.enum(['normal', 'collab', 'limited', 'event']).default('normal'),
   partnerName: z.string().trim().max(60, '合作方最多 60 个字符').nullable().optional(),
   releaseDate: z.string().trim().max(20, '发售日期过长').nullable().optional(),
   sortOrder: sortOrderSchema.default(0)
@@ -45,8 +44,8 @@ const characterInputSchema = z.object({
   sortOrder: sortOrderSchema.default(0)
 })
 
-const seriesReorderSchema = z.object({
-  ids: z.array(z.number().int().positive('无效的系列')).min(1, '请提供系列顺序')
+const reorderIdsSchema = z.object({
+  ids: z.array(z.number().int().positive('无效的 ID')).min(1, '请提供排序列表')
 })
 
 const nowIso = () => new Date().toISOString()
@@ -141,6 +140,39 @@ export async function masterDataRoutes(app: FastifyInstance) {
   )
 
   app.put(
+    '/api/categories/reorder',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
+      const { ids } = reorderIdsSchema.parse(request.body)
+      if (new Set(ids).size !== ids.length) throw badRequest('品类顺序中存在重复项')
+
+      const existingIds = db
+        .select({ id: categories.id })
+        .from(categories)
+        .all()
+        .map((row) => row.id)
+      const existingIdSet = new Set(existingIds)
+      if (ids.length !== existingIds.length || ids.some((id) => !existingIdSet.has(id))) {
+        throw badRequest('品类列表已发生变化，请刷新后重试')
+      }
+
+      db.transaction((tx) => {
+        ids.forEach((id, index) => {
+          tx.update(categories)
+            .set({ sortOrder: index + 1 })
+            .where(eq(categories.id, id))
+            .run()
+        })
+      })
+      return ok(
+        reply,
+        db.select().from(categories).orderBy(categories.sortOrder, categories.id).all(),
+        '品类排序已保存'
+      )
+    }
+  )
+
+  app.put(
     '/api/categories/:id',
     { preHandler: requirePermission('master-data:edit') },
     async (request, reply) => {
@@ -212,7 +244,6 @@ export async function masterDataRoutes(app: FastifyInstance) {
         ipId: input.ipId,
         name: input.name,
         code,
-        kind: input.kind,
         partnerName: normalizeOptional(input.partnerName),
         releaseDate: normalizeOptional(input.releaseDate),
         sortOrder: input.sortOrder,
@@ -229,7 +260,7 @@ export async function masterDataRoutes(app: FastifyInstance) {
     '/api/series/reorder',
     { preHandler: requirePermission('master-data:edit') },
     async (request, reply) => {
-      const { ids } = seriesReorderSchema.parse(request.body)
+      const { ids } = reorderIdsSchema.parse(request.body)
       if (new Set(ids).size !== ids.length) throw badRequest('系列顺序中存在重复项')
 
       const existingIds = db
@@ -288,7 +319,6 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .set({
         ipId: input.ipId,
         name: input.name,
-        kind: input.kind,
         partnerName: normalizeOptional(input.partnerName),
         releaseDate: normalizeOptional(input.releaseDate),
         sortOrder: input.sortOrder

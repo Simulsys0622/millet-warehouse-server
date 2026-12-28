@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
-import { pinyin } from 'pinyin-pro'
 import {
   db,
   getOrCreateIpId,
@@ -87,26 +86,6 @@ const inventoryPageQuerySchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
-/** 生成拼音/字母排序键：汉字转无声调拼音，英文按字母比较，避免多音字和英文混排错位 */
-function getPinyinKey(name: string) {
-  return pinyin(name, { toneType: 'none', type: 'array', nonZh: 'consecutive' })
-    .map((part) => part.toLowerCase())
-    .join(' ')
-}
-
-/** 按中文名称生成品类排序表达式，避免依赖品类的 sort_order 配置 */
-function getCategoryNameOrder() {
-  const names = [...new Set(
-    db.select({ name: categories.name }).from(categories).all().map((row) => row.name)
-  )]
-    .map((name) => ({ name, key: getPinyinKey(name) }))
-    .sort((a, b) => (a.key === b.key ? a.name.localeCompare(b.name) : a.key < b.key ? -1 : 1))
-    .map((item) => item.name)
-  if (names.length === 0) return sql<number>`0`
-  const cases = names.map((name, index) => sql`when ${name} then ${index}`)
-  return sql<number>`case ${categories.name} ${sql.join(cases, sql` `)} else ${names.length} end`
-}
-
 /**
  * 系列按后台维护的 sort_order 升序排列，无系列的商品排在同角色最后。
  */
@@ -146,10 +125,10 @@ function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
   const direction = query.sortOrder === 'desc' ? desc : asc
   const sortBy = query.sortBy ?? 'category'
   if (sortBy === 'category') {
-    // 前端“品类降序”按中文拼音 A→Z 展示，升序则反向 Z→A
+    // 前端默认“品类降序”按后台自定义品类顺序展示，升序则反向展示
     const categoryDirection = query.sortOrder === 'asc' ? desc : asc
     return [
-      categoryDirection(getCategoryNameOrder()),
+      categoryDirection(categories.sortOrder),
       categoryDirection(categories.name),
       ...getCharacterOrderBy(),
       ...getSeriesOrderBy(),
@@ -233,7 +212,7 @@ function listArchive(userId: number) {
   return attachRoles(
     baseQuery(userId)
       .orderBy(
-        asc(getCategoryNameOrder()),
+        asc(categories.sortOrder),
         asc(categories.name),
         ...getCharacterOrderBy(),
         ...getSeriesOrderBy(),
@@ -554,7 +533,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       baseQuery(request.user.sub)
         .where(where)
         .orderBy(
-          asc(getCategoryNameOrder()),
+          asc(categories.sortOrder),
           asc(categories.name),
           ...getCharacterOrderBy(),
           ...getSeriesOrderBy(),

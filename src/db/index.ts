@@ -55,15 +55,14 @@ const OBSOLETE_CATEGORY_CODES = [
 const DEFAULT_SERIES: Array<{
   code: string
   name: string
-  kind: 'normal' | 'collab' | 'limited' | 'event'
   partnerName?: string
   sortOrder: number
 }> = [
-  { code: 'WW-DEEP-SPACE', name: '深空映像', kind: 'normal', sortOrder: 2 },
-  { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', kind: 'normal', sortOrder: 11 },
-  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', kind: 'normal', sortOrder: 12 },
-  { code: 'WW-XUANFANG', name: '玄方万象', kind: 'normal', sortOrder: 14 },
-  { code: 'WW-STAR-ECHO', name: '星海回响', kind: 'normal', sortOrder: 15 }
+  { code: 'WW-DEEP-SPACE', name: '深空映像', sortOrder: 2 },
+  { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', sortOrder: 11 },
+  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', sortOrder: 12 },
+  { code: 'WW-XUANFANG', name: '玄方万象', sortOrder: 14 },
+  { code: 'WW-STAR-ECHO', name: '星海回响', sortOrder: 15 }
 ]
 
 const createUsersTableSql = `
@@ -112,7 +111,6 @@ CREATE TABLE IF NOT EXISTS series (
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   name TEXT NOT NULL,
   code TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL DEFAULT 'normal',
   partner_name TEXT,
   release_date TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -264,7 +262,7 @@ function ensureDefaultSeries() {
   const lingchaoId = getIpIdByName('鸣潮')
   const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
   const insert = sqlite.prepare(`
-    INSERT INTO series (ip_id, name, code, kind, partner_name, release_date, sort_order, is_active, created_at)
+    INSERT INTO series (ip_id, name, code, partner_name, release_date, sort_order, is_active, created_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?)
   `)
   const now = new Date().toISOString()
@@ -272,7 +270,7 @@ function ensureDefaultSeries() {
     // 仅补充缺失的默认系列；已存在的系列保留后台自定义的名称、类型和排序
     const existing = selectByCode.get(item.code) as { id: number } | undefined
     if (existing) continue
-    insert.run(lingchaoId, item.name, item.code, item.kind, item.partnerName ?? null, item.sortOrder, now)
+    insert.run(lingchaoId, item.name, item.code, item.partnerName ?? null, item.sortOrder, now)
   }
 }
 
