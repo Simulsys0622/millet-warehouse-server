@@ -86,11 +86,23 @@ const inventoryPageQuerySchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
+const zhNameCollator = new Intl.Collator('zh-CN', { sensitivity: 'base' })
+
+/** 按中文名称生成品类排序表达式，避免依赖品类的 sort_order 配置 */
+function getCategoryNameOrder() {
+  const names = [...new Set(
+    db.select({ name: categories.name }).from(categories).all().map((row) => row.name)
+  )].sort((a, b) => zhNameCollator.compare(a, b))
+  if (names.length === 0) return sql<number>`0`
+  const cases = names.map((name, index) => sql`when ${name} then ${index}`)
+  return sql<number>`case ${categories.name} ${sql.join(cases, sql` `)} else ${names.length} end`
+}
+
 function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
   const direction = query.sortOrder === 'asc' ? asc : desc
   const sortBy = query.sortBy ?? 'category'
   if (sortBy === 'category') {
-    return [direction(categories.sortOrder), direction(categories.name), desc(inventoryItems.id)]
+    return [direction(getCategoryNameOrder()), direction(categories.name), desc(inventoryItems.id)]
   }
   const sortColumns = {
     price: inventoryItems.price,
@@ -479,7 +491,11 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const items = attachRoles(
       baseQuery(request.user.sub)
         .where(where)
-        .orderBy(desc(inventoryItems.id))
+        .orderBy(
+          desc(getCategoryNameOrder()),
+          desc(categories.name),
+          desc(inventoryItems.id)
+        )
         .limit(query.size)
         .offset(start)
         .all()
