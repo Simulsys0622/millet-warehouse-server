@@ -99,10 +99,16 @@ function getCategoryNameOrder() {
 }
 
 function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
-  const direction = query.sortOrder === 'asc' ? asc : desc
+  const direction = query.sortOrder === 'desc' ? desc : asc
   const sortBy = query.sortBy ?? 'category'
   if (sortBy === 'category') {
-    return [direction(getCategoryNameOrder()), direction(categories.name), desc(inventoryItems.id)]
+    // 前端“品类降序”按中文拼音 A→Z 展示，升序则反向 Z→A
+    const categoryDirection = query.sortOrder === 'asc' ? desc : asc
+    return [
+      categoryDirection(getCategoryNameOrder()),
+      categoryDirection(categories.name),
+      desc(inventoryItems.id)
+    ]
   }
   const sortColumns = {
     price: inventoryItems.price,
@@ -492,8 +498,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
       baseQuery(request.user.sub)
         .where(where)
         .orderBy(
-          desc(getCategoryNameOrder()),
-          desc(categories.name),
+          asc(getCategoryNameOrder()),
+          asc(categories.name),
           desc(inventoryItems.id)
         )
         .limit(query.size)
