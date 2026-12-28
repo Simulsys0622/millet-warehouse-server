@@ -263,20 +263,15 @@ function getOrCreateLegacyCategoryId(name: string): number {
 function ensureDefaultSeries() {
   const lingchaoId = getIpIdByName('鸣潮')
   const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
-  const update = sqlite.prepare(
-    'UPDATE series SET name = ?, kind = ?, partner_name = ?, sort_order = ?, is_active = 1 WHERE id = ?'
-  )
   const insert = sqlite.prepare(`
     INSERT INTO series (ip_id, name, code, kind, partner_name, release_date, sort_order, is_active, created_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?)
   `)
   const now = new Date().toISOString()
   for (const item of DEFAULT_SERIES) {
+    // 仅补充缺失的默认系列；已存在的系列保留后台自定义的名称、类型和排序
     const existing = selectByCode.get(item.code) as { id: number } | undefined
-    if (existing) {
-      update.run(item.name, item.kind, item.partnerName ?? null, item.sortOrder, existing.id)
-      continue
-    }
+    if (existing) continue
     insert.run(lingchaoId, item.name, item.code, item.kind, item.partnerName ?? null, item.sortOrder, now)
   }
 }
