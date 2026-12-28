@@ -45,6 +45,10 @@ const characterInputSchema = z.object({
   sortOrder: sortOrderSchema.default(0)
 })
 
+const seriesReorderSchema = z.object({
+  ids: z.array(z.number().int().positive('无效的系列')).min(1, '请提供系列顺序')
+})
+
 const nowIso = () => new Date().toISOString()
 
 function generateCode(prefix: string, exists: (code: string) => boolean) {
@@ -218,6 +222,39 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .returning({ id: series.id })
       .get()
     return ok(reply, getSeries(inserted.id), '系列已新增')
+    }
+  )
+
+  app.put(
+    '/api/series/reorder',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
+      const { ids } = seriesReorderSchema.parse(request.body)
+      if (new Set(ids).size !== ids.length) throw badRequest('系列顺序中存在重复项')
+
+      const existingIds = db
+        .select({ id: series.id })
+        .from(series)
+        .all()
+        .map((row) => row.id)
+      const existingIdSet = new Set(existingIds)
+      if (ids.length !== existingIds.length || ids.some((id) => !existingIdSet.has(id))) {
+        throw badRequest('系列列表已发生变化，请刷新后重试')
+      }
+
+      db.transaction((tx) => {
+        ids.forEach((id, index) => {
+          tx.update(series)
+            .set({ sortOrder: index + 1 })
+            .where(eq(series.id, id))
+            .run()
+        })
+      })
+      return ok(
+        reply,
+        db.select().from(series).orderBy(series.sortOrder, series.id).all(),
+        '系列排序已保存'
+      )
     }
   )
 
