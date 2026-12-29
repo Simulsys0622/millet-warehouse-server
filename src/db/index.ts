@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   display_name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'R_USER',
+  avatar_url TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );`
 
@@ -289,6 +290,14 @@ function ensureDefaultSeries() {
     const existing = selectByCode.get(item.code) as { id: number } | undefined
     if (existing) continue
     insert.run(lingchaoId, item.name, item.code, item.partnerName ?? null, item.sortOrder, now)
+  }
+}
+
+/** 旧库 users 表可能没有 avatar_url 列，自动补列 */
+function ensureUsersAvatarColumn() {
+  const columns = getTableColumns('users')
+  if (!columns.some((column) => column.name === 'avatar_url')) {
+    sqlite.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''")
   }
 }
 
@@ -599,6 +608,7 @@ export function initDatabase() {
     undefined
   sqlite.exec(createUsersTableSql)
   migrateUsersRemoveEmail()
+  ensureUsersAvatarColumn()
   // 库存需要按用户归属，先保证默认管理员账号已存在，迁移旧库存时才能补 user_id
   seedUsers()
   sqlite.exec(createIpsTableSql)

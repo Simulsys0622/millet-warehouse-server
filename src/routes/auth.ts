@@ -90,8 +90,11 @@ export async function authRoutes(app: FastifyInstance) {
     return ok(reply, {
       userId: userRow.id,
       userName: userRow.displayName,
+      username: userRow.username,
       roles: [userRow.role],
-      buttons: getPermissionsForRole(userRow.role)
+      buttons: getPermissionsForRole(userRow.role),
+      avatar: userRow.avatarUrl || '',
+      createdAt: userRow.createdAt
     })
   })
 
