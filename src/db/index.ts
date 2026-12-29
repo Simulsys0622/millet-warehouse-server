@@ -133,6 +133,24 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   updated_at TEXT NOT NULL
 );`
 
+const createSalesTableSql = `
+CREATE TABLE IF NOT EXISTS sales (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  unit_price REAL NOT NULL DEFAULT 0,
+  unit_cost REAL NOT NULL DEFAULT 0,
+  total_amount REAL NOT NULL DEFAULT 0,
+  channel TEXT NOT NULL DEFAULT '',
+  buyer TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  sold_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_user_sold_at ON sales(user_id, sold_at);
+CREATE INDEX IF NOT EXISTS idx_sales_item ON sales(inventory_item_id);`;
+
 const createInventoryStocksTableSql = `
 CREATE TABLE IF NOT EXISTS inventory_stocks (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -271,6 +289,13 @@ function ensureDefaultSeries() {
     const existing = selectByCode.get(item.code) as { id: number } | undefined
     if (existing) continue
     insert.run(lingchaoId, item.name, item.code, item.partnerName ?? null, item.sortOrder, now)
+  }
+}
+
+function ensureSalesUnitCostColumn() {
+  const columns = getTableColumns('sales')
+  if (!columns.some((column) => column.name === 'unit_cost')) {
+    sqlite.exec("ALTER TABLE sales ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0")
   }
 }
 
@@ -592,6 +617,8 @@ export function initDatabase() {
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
   sqlite.exec(createInventoryItemCharactersTableSql)
+  sqlite.exec(createSalesTableSql)
+  ensureSalesUnitCostColumn()
   ensureCharactersVersionColumn()
   if (isFreshDatabase) ensureDefaultCharacters()
 

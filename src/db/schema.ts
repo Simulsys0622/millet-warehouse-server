@@ -119,6 +119,27 @@ export const inventoryItemCharacters = sqliteTable(
   ]
 )
 
+/** 售出记录：每次售出按当前账号归属，成交价与商品参考售价分开保存 */
+export const sales = sqliteTable('sales', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  inventoryItemId: integer('inventory_item_id')
+    .notNull()
+    .references(() => inventoryItems.id, { onDelete: 'cascade' }),
+  quantity: integer('quantity').notNull().default(1),
+  unitPrice: real('unit_price').notNull().default(0),
+  /** 售出时的成本单价快照，后续改商品成本价不影响历史利润 */
+  unitCost: real('unit_cost').notNull().default(0),
+  totalAmount: real('total_amount').notNull().default(0),
+  channel: text('channel').notNull().default(''),
+  buyer: text('buyer').notNull().default(''),
+  note: text('note').notNull().default(''),
+  soldAt: text('sold_at').notNull(),
+  createdAt: text('created_at').notNull()
+})
+
 export type UserRow = typeof users.$inferSelect
 export type IpRow = typeof ips.$inferSelect
 export type CategoryRow = typeof categories.$inferSelect
