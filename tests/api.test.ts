@@ -337,6 +337,7 @@ test('个人库存：账号隔离、重复加入累加、编辑移除互不影�
   assert.equal(listB.status, 200)
   assert.equal(listB.body.data.summary.totalSku, 0)
   assert.equal(listB.body.data.summary.totalQuantity, 0)
+  assert.equal(listB.body.data.summary.totalValue, 0)
 
   // B 加入同一商品，数量独立
   const addB = await api('POST', '/api/collection', {
@@ -352,6 +353,8 @@ test('个人库存：账号隔离、重复加入累加、编辑移除互不影�
   assert.equal(adminRow.note, 'A 的收藏')
   const listB2 = await api('GET', '/api/collection?current=1&size=10', { token: staffBToken })
   assert.equal(listB2.body.data.summary.totalQuantity, 5)
+  assert.equal(listB2.body.data.summary.totalValue, 5 * 12)
+  assert.equal(listAdmin.body.data.summary.totalValue, 3 * 12)
 
   // B 编辑自己的收藏不影响管理员
   const editB = await api('PUT', `/api/collection/${item.id}`, {
@@ -369,6 +372,7 @@ test('个人库存：账号隔离、重复加入累加、编辑移除互不影�
   assert.equal((await api('DELETE', `/api/collection/${item.id}`, { token: staffBToken })).status, 200)
   const listB3 = await api('GET', '/api/collection?current=1&size=10', { token: staffBToken })
   assert.equal(listB3.body.data.summary.totalQuantity, 0)
+  assert.equal(listB3.body.data.summary.totalValue, 0)
   const listAdmin3 = await api('GET', '/api/collection?current=1&size=10', { token: adminToken })
   assert.equal(
     listAdmin3.body.data.items.find((row: any) => row.inventoryItemId === item.id).quantity,

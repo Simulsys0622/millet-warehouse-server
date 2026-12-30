@@ -163,7 +163,8 @@ export async function collectionRoutes(app: FastifyInstance) {
     const summaryRow = db
       .select({
         totalSku: sql<number>`count(*)`,
-        totalQuantity: sql<number>`coalesce(sum(${personalCollectionStocks.quantity}), 0)`
+        totalQuantity: sql<number>`coalesce(sum(${personalCollectionStocks.quantity}), 0)`,
+        totalValue: sql<number>`coalesce(sum(${inventoryItems.price} * ${personalCollectionStocks.quantity}), 0)`
       })
       .from(personalCollectionStocks)
       .innerJoin(inventoryItems, eq(personalCollectionStocks.inventoryItemId, inventoryItems.id))
@@ -187,7 +188,8 @@ export async function collectionRoutes(app: FastifyInstance) {
       size: query.size,
       summary: {
         totalSku: Number(summaryRow?.totalSku ?? 0),
-        totalQuantity: Number(summaryRow?.totalQuantity ?? 0)
+        totalQuantity: Number(summaryRow?.totalQuantity ?? 0),
+        totalValue: Number(summaryRow?.totalValue ?? 0)
       }
     })
   })
