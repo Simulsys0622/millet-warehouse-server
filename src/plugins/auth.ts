@@ -1,4 +1,5 @@
 import jwt from '@fastify/jwt'
+import { createHash } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { env } from '../env.js'
@@ -26,6 +27,8 @@ export interface AuthTokenPayload {
   /** 显示名，如 星野店长 */
   name: string
   role: string
+  /** 当前密码哈希的指纹：修改密码后旧 token 自动失效 */
+  pwv: string
 }
 
 declare module '@fastify/jwt' {
@@ -54,13 +57,32 @@ export async function registerAuth(app: FastifyInstance) {
   })
 }
 
-/** 路由 preHandler：校验 Authorization，失败返回 401 */
-export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+/** 密码指纹：修改密码后密码哈希变化，旧 token 中携带的指纹随之失效 */
+export function getPasswordStamp(passwordHash: string) {
+  return createHash('sha256').update(passwordHash).digest('base64url').slice(0, 22)
+}
+
+type UserRow = typeof users.$inferSelect
+
+/** 校验 token，并确认账号仍存在且密码未变更 */
+async function authenticate(request: FastifyRequest, reply: FastifyReply) {
   try {
     await request.jwtVerify()
   } catch {
-    return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    return null
   }
+  const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
+  if (!userRow || request.user.pwv !== getPasswordStamp(userRow.passwordHash)) {
+    reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    return null
+  }
+  return userRow as UserRow
+}
+
+/** 路由 preHandler：校验 Authorization，失败返回 401 */
+export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+  await authenticate(request, reply)
 }
 
 export function getRoleRow(code: string) {
@@ -102,15 +124,8 @@ export function getRoleName(roleCode: string): string {
 /** 路由 preHandler：校验登录，并检查当前账号所属角色是否具备按钮权限 */
 export function requirePermission(permission: ButtonPermission) {
   return async function permissionGuard(request: FastifyRequest, reply: FastifyReply) {
-    try {
-      await request.jwtVerify()
-    } catch {
-      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
-    }
-    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
-    if (!userRow) {
-      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
-    }
+    const userRow = await authenticate(request, reply)
+    if (!userRow) return
     if (!getPermissionsForUser(userRow).includes(permission)) {
       return reply.code(403).send({ code: 403, msg: '当前账号没有执行此操作的权限', data: null })
     }
@@ -120,15 +135,8 @@ export function requirePermission(permission: ButtonPermission) {
 /** 路由 preHandler：满足任意一个操作权限即可 */
 export function requireAnyPermission(permissions: ButtonPermission[]) {
   return async function anyPermissionGuard(request: FastifyRequest, reply: FastifyReply) {
-    try {
-      await request.jwtVerify()
-    } catch {
-      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
-    }
-    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
-    if (!userRow) {
-      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
-    }
+    const userRow = await authenticate(request, reply)
+    if (!userRow) return
     const effective = getPermissionsForUser(userRow)
     if (!permissions.some((permission) => effective.includes(permission))) {
       return reply.code(403).send({ code: 403, msg: '当前账号没有执行此操作的权限', data: null })
@@ -139,15 +147,8 @@ export function requireAnyPermission(permissions: ButtonPermission[]) {
 /** 路由 preHandler：校验登录，并检查当前账号所属角色是否具备菜单栏权限 */
 export function requireMenu(menu: MenuPermission) {
   return async function menuGuard(request: FastifyRequest, reply: FastifyReply) {
-    try {
-      await request.jwtVerify()
-    } catch {
-      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
-    }
-    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
-    if (!userRow) {
-      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
-    }
+    const userRow = await authenticate(request, reply)
+    if (!userRow) return
     if (!getMenusForUser(userRow).includes(menu)) {
       return reply.code(403).send({ code: 403, msg: '当前账号没有访问此页面的权限', data: null })
     }

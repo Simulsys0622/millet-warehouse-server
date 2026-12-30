@@ -7,6 +7,7 @@ import { users } from '../db/schema.js'
 import { conflict, ok } from '../lib/http.js'
 import {
   getMenusForUser,
+  getPasswordStamp,
   getPermissionsForUser,
   getRoleName,
   requireAuth
@@ -78,7 +79,8 @@ export async function authRoutes(app: FastifyInstance) {
       sub: userRow.id,
       username: userRow.username,
       name: userRow.displayName,
-      role: userRow.role
+      role: userRow.role,
+      pwv: getPasswordStamp(userRow.passwordHash)
     }
     const token = app.jwt.sign(payload)
     const refreshToken = app.jwt.sign(payload, { expiresIn: '30d' })
