@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import {
   categories,
@@ -13,6 +13,7 @@ import {
 } from '../db/schema.js'
 import { notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
+import { getCollectionOrderBy } from '../lib/sorting.js'
 import { requireMenu } from '../plugins/auth.js'
 
 const requireInventoryMenu = requireMenu('menu:inventory')
@@ -32,7 +33,9 @@ const collectionQuerySchema = z.object({
   ip: z.string().trim().optional(),
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
-  series: z.string().trim().optional()
+  series: z.string().trim().optional(),
+  sortBy: z.enum(['category', 'series', 'quantity']).optional(),
+  sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
 const addCollectionSchema = z.object({
@@ -172,7 +175,7 @@ export async function collectionRoutes(app: FastifyInstance) {
 
     const rows = collectionBaseQuery()
       .where(where)
-      .orderBy(desc(personalCollectionStocks.updatedAt), desc(personalCollectionStocks.inventoryItemId))
+      .orderBy(...getCollectionOrderBy(query))
       .limit(query.size)
       .offset(start)
       .all()

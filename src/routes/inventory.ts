@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
@@ -20,6 +20,7 @@ import {
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { removeUploadIfUnreferenced } from '../lib/uploads.js'
+import { getArchiveOrderBy, getInventoryOrderBy } from '../lib/sorting.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
@@ -88,63 +89,6 @@ const inventoryPageQuerySchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
-/**
- * 系列按后台维护的 sort_order 升序排列，无系列的商品排在同角色最后。
- */
-function getSeriesOrderBy(): SQL[] {
-  return [
-    sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
-    asc(seriesTable.sortOrder),
-    asc(seriesTable.id)
-  ]
-}
-
-/**
- * 按角色实装版本倒序排列：版本靠后的角色放前面（sort_order 降序，同分按角色 id 降序），
- * 多角色商品按其中版本最靠后的角色定位；没有关联角色的商品为 NULL，降序时自然排在最后。
- */
-function getCharacterOrderBy(): SQL[] {
-  const latestSortOrder = sql<number>`(
-    select c.sort_order
-    from inventory_item_characters ic
-    inner join characters c on c.id = ic.character_id
-    where ic.inventory_item_id = inventory_items.id
-    order by c.sort_order desc, c.id desc
-    limit 1
-  )`
-  const latestCharacterId = sql<number>`(
-    select c.id
-    from inventory_item_characters ic
-    inner join characters c on c.id = ic.character_id
-    where ic.inventory_item_id = inventory_items.id
-    order by c.sort_order desc, c.id desc
-    limit 1
-  )`
-  return [desc(latestSortOrder), desc(latestCharacterId)]
-}
-
-function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
-  const direction = query.sortOrder === 'desc' ? desc : asc
-  const sortBy = query.sortBy ?? 'category'
-  if (sortBy === 'category') {
-    // 前端默认“品类降序”按后台自定义品类顺序展示，升序则反向展示
-    const categoryDirection = query.sortOrder === 'asc' ? desc : asc
-    return [
-      categoryDirection(categories.sortOrder),
-      categoryDirection(categories.name),
-      ...getCharacterOrderBy(),
-      ...getSeriesOrderBy(),
-      desc(inventoryItems.id)
-    ]
-  }
-  const sortColumns = {
-    price: inventoryItems.price,
-    stock: sql<number>`coalesce(${inventorySaleStocks.stock}, 0)`,
-    status: inventoryItems.status
-  }
-  return [direction(sortColumns[sortBy]), desc(inventoryItems.id)]
-}
-
 /** 查询全账号共享的周边档案，并 LEFT JOIN 出全店共享的可出售库存数量 */
 function baseQuery() {
   return db
@@ -205,17 +149,7 @@ function findById(id: number) {
 /** 周边管理列表：全账号共享的周边档案（stock 为共享可出售库存，仅用于展示） */
 function listArchive() {
   // 与周边管理列表保持同一顺序：品类 → 角色版本倒序 → 系列 → 新建 ID 倒序
-  return attachRoles(
-    baseQuery()
-      .orderBy(
-        asc(categories.sortOrder),
-        asc(categories.name),
-        ...getCharacterOrderBy(),
-        ...getSeriesOrderBy(),
-        desc(inventoryItems.id)
-      )
-      .all()
-  )
+  return attachRoles(baseQuery().orderBy(...getArchiveOrderBy()).all())
 }
 
 type ArchiveFilters = {
@@ -516,13 +450,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const items = attachRoles(
       baseQuery()
         .where(where)
-        .orderBy(
-          asc(categories.sortOrder),
-          asc(categories.name),
-          ...getCharacterOrderBy(),
-          ...getSeriesOrderBy(),
-          desc(inventoryItems.id)
-        )
+        .orderBy(...getArchiveOrderBy())
         .limit(query.size)
         .offset(start)
         .all()
