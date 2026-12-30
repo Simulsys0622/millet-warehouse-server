@@ -659,7 +659,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, findById(id), `已入库 ${quantity} 件`)
   })
 
-  app.delete('/api/inventory/:id', { preHandler: requirePermission('inventory:edit') }, async (request, reply) => {
+  app.delete('/api/inventory/:id', { preHandler: requirePermission('inventory:remove') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = findById(id)
     if (!existing) throw notFound('商品不存在或已被删除')

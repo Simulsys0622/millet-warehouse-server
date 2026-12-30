@@ -9,6 +9,7 @@ import { seedCharacters } from './seed-characters.js'
 import {
   BUTTON_PERMISSIONS,
   BUILTIN_ROLE_DEFAULT_MENUS,
+  migrateInventoryButtonPermissions,
   migrateLegacyPermissions,
   normalizePermissions
 } from '../lib/permissions.js'
@@ -663,6 +664,28 @@ function migrateLegacyRolePermissions() {
 }
 
 /**
+ * 一次性迁移：库存管理按钮权限拆分后，为已有角色保留“移除库存”和库存页“售出”能力。
+ * 使用 SQLite user_version 标记执行状态，避免重启时覆盖管理员后续的权限调整。
+ */
+function migrateInventoryButtonPermissionsOnce() {
+  const version = Number(sqlite.pragma('user_version', { simple: true }))
+  if (version >= 1) return
+  const rows = sqlite
+    .prepare('SELECT id, permissions FROM roles')
+    .all() as Array<{ id: number; permissions: string }>
+  const update = sqlite.prepare('UPDATE roles SET permissions = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      const migrated = migrateInventoryButtonPermissions(row.permissions)
+      if (migrated.length > 0) {
+        update.run(JSON.stringify(migrated), row.id)
+      }
+    }
+  })()
+  sqlite.pragma('user_version = 1')
+}
+
+/**
  * 一次性迁移：首次创建操作日志表时，为已有的内置管理员角色补上「操作日志」菜单，
  * 之后管理员在角色管理里自行调整不会被再次覆盖。
  */
@@ -837,6 +860,7 @@ export function initDatabase() {
   seedDefaultRoles()
   migrateLegacyRoleMenus()
   migrateLegacyRolePermissions()
+  migrateInventoryButtonPermissionsOnce()
   grantLogsMenuOnce(hadLogsTable)
   sqlite.exec(createOperationLogsTableSql)
   sqlite.exec(createIpsTableSql)

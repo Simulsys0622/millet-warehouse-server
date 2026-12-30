@@ -15,7 +15,7 @@ import {
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
-import { requireAuth, requirePermission } from '../plugins/auth.js'
+import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
 const CST_OFFSET_MS = 8 * 60 * 60 * 1000
 
@@ -349,7 +349,10 @@ export async function salesRoutes(app: FastifyInstance) {
   })
 
   /** 记录一笔售出：校验全店共享的可出售库存并自动扣减 */
-  app.post('/api/sales', { preHandler: requirePermission('sales:edit') }, async (request, reply) => {
+  app.post(
+    '/api/sales',
+    { preHandler: requireAnyPermission(['sales:edit', 'inventory:sell']) },
+    async (request, reply) => {
     const input = createSaleSchema.parse(request.body)
     const userId = request.user.sub
     const now = nowIso()
@@ -426,7 +429,8 @@ export async function salesRoutes(app: FastifyInstance) {
       }
     })
     return ok(reply, created, '售出记录已创建')
-  })
+    }
+  )
 
   /** 撤销售出：删除记录并恢复当前账号库存 */
   app.delete(

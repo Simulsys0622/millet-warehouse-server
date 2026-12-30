@@ -1,5 +1,7 @@
 export const BUTTON_PERMISSIONS = [
+  'inventory:sell',
   'inventory:edit',
+  'inventory:remove',
   'sales:edit',
   'merch:add',
   'merch:edit',
@@ -50,6 +52,19 @@ export function migrateLegacyPermissions(raw: string | null | undefined): Button
   } catch {
     return []
   }
+}
+
+/**
+ * 库存管理按钮权限拆分的一次性迁移：
+ * - 原先 inventory:edit 同时允许编辑、快速入库和移除，已有角色补上 inventory:remove
+ * - 原先 sales:edit 同时允许库存管理里的「售出」按钮，已有角色补上 inventory:sell
+ * 迁移只在首次升级时执行，之后管理员在角色管理里取消勾选不会被覆盖。
+ */
+export function migrateInventoryButtonPermissions(raw: string | null | undefined): ButtonPermission[] {
+  const keys = new Set(parsePermissionsJson(raw))
+  if (keys.has('inventory:edit')) keys.add('inventory:remove')
+  if (keys.has('sales:edit')) keys.add('inventory:sell')
+  return BUTTON_PERMISSIONS.filter((permission) => keys.has(permission))
 }
 
 /** 菜单栏权限：控制角色能看到和进入哪些页面 */
