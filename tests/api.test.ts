@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+
+/**
+ * 接口级自动化测试：
+ * - 每个测试进程使用独立临时 SQLite 数据库和上传目录，不影响本地开发数据
+ * - 覆盖权限校验、共享可出售库存扣减/撤销、个人库存隔离与操作日志
+ */
+
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'millet-warehouse-test-'))
+process.env.NODE_ENV = 'test'
+process.env.DATABASE_PATH = path.join(tempDir, 'test.db')
+process.env.UPLOAD_DIR = path.join(tempDir, 'uploads')
+process.env.JWT_SECRET = 'test-secret-key-for-api-tests'
+process.env.CORS_ORIGIN = ''
+
+const { buildApp } = await import('../src/app.js')
+const { closeDatabase } = await import('../src/db/index.js')
+
+const app = await buildApp()
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+interface ApiResponse<T = any> {
+  code: number
+  msg: string
+  data: T
+}
+
+interface ApiResult<T = any> {
+  status: number
+  body: ApiResponse<T>
+}
+
+async function api<T = any>(
+  method: Method,
+  url: string,
+  options: { token?: string; body?: unknown } = {}
+): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = {}
+  if (options.token) headers.Authorization = options.token
+  if (options.body !== undefined) headers['content-type'] = 'application/json'
+  const response = await app.inject({
+    method,
+    url,
+    headers,
+    payload: options.body === undefined ? undefined : JSON.stringify(options.body)
+  })
+  let body: ApiResponse<T>
+  try {
+    body = response.json() as ApiResponse<T>
+  } catch {
+    body = { code: response.statusCode, msg: response.body, data: null as T }
+  }
+  return { status: response.statusCode, body }
+}
+
+async function login(userName: string, password: string): Promise<string> {
+  const result = await api<{ token: string }>('POST', '/api/auth/login', {
+    body: { userName, password }
+  })
+  assert.equal(result.status, 200, `登录失败：${result.body.msg}`)
+  return result.body.data.token
+}
+
+const PASSWORD = 'test123456'
+let adminToken = ''
+let editorToken = ''
+let sellerToken = ''
+let staffBToken = ''
+let baseItemId = 0
+
+async function createItem(name: string, stock: number) {
+  const result = await api('POST', '/api/inventory', {
+    token: adminToken,
+    body: {
+      ip: '鸣潮',
+      category: '吧唧',
+      role: '',
+      price: 12,
+      stock,
+      status: 'on_sale',
+      note: name
+    }
+  })
+  assert.equal(result.status, 200, `创建商品失败：${result.body.msg}`)
+  return result.body.data as { id: number; stock: number }
+}
+
+before(async () => {
+  await app.ready()
+  adminToken = await login('admin', '123456')
+
+  const editorRole = await api('POST', '/api/roles', {
+    token: adminToken,
+    body: {
+      name: '测试库存编辑',
+      code: 'R_TEST_EDITOR',
+      description: '只有库存菜单和编辑权限',
+      menus: ['menu:inventory'],
+      permissions: ['inventory:edit']
+    }
+  })
+  assert.equal(editorRole.status, 200, editorRole.body.msg)
+
+  const sellerRole = await api('POST', '/api/roles', {
+    token: adminToken,
+    body: {
+      name: '测试库存售出',
+      code: 'R_TEST_SELLER',
+      description: '只有库存菜单、我的库存菜单和售出权限',
+      menus: ['menu:inventory', 'menu:collection'],
+      permissions: ['inventory:sell']
+    }
+  })
+  assert.equal(sellerRole.status, 200, sellerRole.body.msg)
+
+  for (const [username, displayName, role] of [
+    ['test_editor', '测试编辑', 'R_TEST_EDITOR'],
+    ['test_seller', '测试售出', 'R_TEST_SELLER'],
+    ['test_staff_b', '测试销售B', 'R_ADMIN']
+  ] as const) {
+    const created = await api('POST', '/api/users', {
+      token: adminToken,
+      body: { displayName, username, password: PASSWORD, role }
+    })
+    assert.equal(created.status, 200, created.body.msg)
+  }
+
+  editorToken = await login('test_editor', PASSWORD)
+  sellerToken = await login('test_seller', PASSWORD)
+  staffBToken = await login('test_staff_b', PASSWORD)
+
+  const baseItem = await createItem('权限测试商品', 5)
+  baseItemId = baseItem.id
+})
+
+after(async () => {
+  await app.close()
+  closeDatabase()
+  fs.rmSync(tempDir, { recursive: true, force: true })
+})
+
+test('权限：菜单权限与库存按钮权限按角色隔离校验', async () => {
+  const adminInfo = await api('GET', '/api/user/info', { token: adminToken })
+  assert.equal(adminInfo.status, 200)
+  assert.ok(adminInfo.body.data.menus.includes('menu:collection'))
+  for (const permission of [
+    'inventory:sell',
+    'inventory:edit',
+    'inventory:remove',
+    'sales:edit',
+    'merch:add'
+  ]) {
+    assert.ok(adminInfo.body.data.buttons.includes(permission), `管理员缺少权限 ${permission}`)
+  }
+
+  const editorInfo = await api('GET', '/api/user/info', { token: editorToken })
+  assert.equal(editorInfo.status, 200)
+  assert.deepEqual(editorInfo.body.data.menus, ['menu:inventory'])
+  assert.deepEqual(editorInfo.body.data.buttons, ['inventory:edit'])
+
+  // 有 menu:inventory 和 inventory:edit：可以查看库存并快捷入库
+  assert.equal((await api('GET', '/api/inventory?current=1&size=1', { token: editorToken })).status, 200)
+  const beforeStock = await api('GET', `/api/inventory/${baseItemId}`, { token: editorToken })
+  assert.equal(beforeStock.status, 200)
+  const stockIn = await api('POST', `/api/inventory/${baseItemId}/stock-in`, {
+    token: editorToken,
+    body: { quantity: 2 }
+  })
+  assert.equal(stockIn.status, 200, stockIn.body.msg)
+  assert.equal(stockIn.body.data.stock, beforeStock.body.data.stock + 2)
+
+  // 编辑角色没有售出 / 移除 / 新增周边 / 我的库存 / 用户管理权限
+  assert.equal(
+    (
+      await api('POST', '/api/sales', {
+        token: editorToken,
+        body: { inventoryItemId: baseItemId, quantity: 1, unitPrice: 10 }
+      })
+    ).status,
+    403
+  )
+  assert.equal((await api('DELETE', `/api/inventory/${baseItemId}`, { token: editorToken })).status, 403)
+  assert.equal(
+    (
+      await api('POST', '/api/inventory', {
+        token: editorToken,
+        body: {
+          ip: '鸣潮',
+          category: '吧唧',
+          role: '',
+          price: 10,
+          stock: 1,
+          status: 'on_sale',
+          note: ''
+        }
+      })
+    ).status,
+    403
+  )
+  assert.equal((await api('GET', '/api/collection', { token: editorToken })).status, 403)
+  assert.equal((await api('GET', '/api/users', { token: editorToken })).status, 403)
+
+  // 售出角色拥有 menu:collection 和 inventory:sell，但没有库存编辑/移除权限
+  assert.equal((await api('GET', '/api/collection', { token: sellerToken })).status, 200)
+  assert.equal(
+    (
+      await api('POST', `/api/inventory/${baseItemId}/stock-in`, {
+        token: sellerToken,
+        body: { quantity: 1 }
+      })
+    ).status,
+    403
+  )
+  assert.equal((await api('DELETE', `/api/inventory/${baseItemId}`, { token: sellerToken })).status, 403)
+  assert.equal(
+    (
+      await api('POST', '/api/inventory', {
+        token: sellerToken,
+        body: {
+          ip: '鸣潮',
+          category: '吧唧',
+          role: '',
+          price: 10,
+          stock: 1,
+          status: 'on_sale',
+          note: ''
+        }
+      })
+    ).status,
+    403
+  )
+})
+
+test('共享可出售库存：跨账号可见、售出扣减、撤销恢复与权限校验', async () => {
+  const item = await createItem('共享售出测试商品', 4)
+
+  // 另一个账号能看到同一份可出售库存
+  const seenByB = await api('GET', `/api/inventory/${item.id}`, { token: staffBToken })
+  assert.equal(seenByB.status, 200)
+  assert.equal(seenByB.body.data.stock, 4)
+
+  // B 售出 1 件
+  const sale = await api('POST', '/api/sales', {
+    token: staffBToken,
+    body: {
+      inventoryItemId: item.id,
+      quantity: 1,
+      unitPrice: 30,
+      channel: '闲鱼',
+      buyer: '测试买家',
+      note: '共享库存自动化测试',
+      soldAt: new Date().toISOString()
+    }
+  })
+  assert.equal(sale.status, 200, sale.body.msg)
+  assert.equal(sale.body.data.sellerName, '测试销售B')
+  assert.equal(sale.body.data.sellerUsername, 'test_staff_b')
+  const saleId = sale.body.data.id as number
+
+  // 管理员也能看到扣减后的共享库存
+  const afterSale = await api('GET', `/api/inventory/${item.id}`, { token: adminToken })
+  assert.equal(afterSale.body.data.stock, 3)
+
+  // 销售记录与统计是公共的，并带有销售人
+  const salesList = await api('GET', '/api/sales?current=1&size=100', { token: adminToken })
+  assert.equal(salesList.status, 200)
+  const saleRow = salesList.body.data.items.find((row: any) => row.id === saleId)
+  assert.ok(saleRow, '管理员应能看到销售记录')
+  assert.equal(saleRow.sellerUsername, 'test_staff_b')
+  const stats = await api('GET', '/api/sales/stats', { token: adminToken })
+  assert.equal(stats.body.data.totalRecords, 1)
+  assert.equal(stats.body.data.totalRevenue, 30)
+  assert.equal(stats.body.data.recent[0].id, saleId)
+
+  // 只有 inventory:sell 的账号不能撤销售出
+  const sellerUndo = await api('DELETE', `/api/sales/${saleId}`, { token: sellerToken })
+  assert.equal(sellerUndo.status, 403)
+
+  // 有 sales:edit 的管理员撤销后恢复共享库存
+  const undo = await api('DELETE', `/api/sales/${saleId}`, { token: adminToken })
+  assert.equal(undo.status, 200, undo.body.msg)
+  assert.equal((await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body.data.stock, 4)
+  const statsAfterUndo = await api('GET', '/api/sales/stats', { token: adminToken })
+  assert.equal(statsAfterUndo.body.data.totalRecords, 0)
+  assert.equal(statsAfterUndo.body.data.totalRevenue, 0)
+
+  // 只有 inventory:sell 的账号可以记录售出，但不能撤销
+  const sellerSale = await api('POST', '/api/sales', {
+    token: sellerToken,
+    body: { inventoryItemId: item.id, quantity: 1, unitPrice: 25 }
+  })
+  assert.equal(sellerSale.status, 200, sellerSale.body.msg)
+  assert.equal((await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body.data.stock, 3)
+  assert.equal((await api('DELETE', `/api/sales/${sellerSale.body.data.id}`, { token: sellerToken })).status, 403)
+  assert.equal(
+    (await api('DELETE', `/api/sales/${sellerSale.body.data.id}`, { token: adminToken })).status,
+    200
+  )
+  assert.equal((await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body.data.stock, 4)
+
+  // 库存不足时拒绝售出，库存保持不变
+  const overSale = await api('POST', '/api/sales', {
+    token: adminToken,
+    body: { inventoryItemId: item.id, quantity: 5, unitPrice: 10 }
+  })
+  assert.equal(overSale.status, 400)
+  assert.equal((await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body.data.stock, 4)
+})
+
+test('个人库存：账号隔离、重复加入累加、编辑移除互不影响', async () => {
+  const item = await createItem('个人库存隔离测试商品', 3)
+  const stockBefore = (await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body
+    .data.stock
+
+  // 管理员加入收藏，重复加入应累加数量且保留原备注
+  const addAdmin = await api('POST', '/api/collection', {
+    token: adminToken,
+    body: { inventoryItemId: item.id, quantity: 2, note: 'A 的收藏' }
+  })
+  assert.equal(addAdmin.status, 200, addAdmin.body.msg)
+  assert.equal(addAdmin.body.data.quantity, 2)
+  const addAgain = await api('POST', '/api/collection', {
+    token: adminToken,
+    body: { inventoryItemId: item.id, quantity: 1, note: '' }
+  })
+  assert.equal(addAgain.status, 200, addAgain.body.msg)
+  assert.equal(addAgain.body.data.quantity, 3)
+  assert.equal(addAgain.body.data.note, 'A 的收藏')
+
+  // B 看不到管理员的个人库存
+  const listB = await api('GET', '/api/collection?current=1&size=10', { token: staffBToken })
+  assert.equal(listB.status, 200)
+  assert.equal(listB.body.data.summary.totalSku, 0)
+  assert.equal(listB.body.data.summary.totalQuantity, 0)
+
+  // B 加入同一商品，数量独立
+  const addB = await api('POST', '/api/collection', {
+    token: staffBToken,
+    body: { inventoryItemId: item.id, quantity: 5, note: 'B 的收藏' }
+  })
+  assert.equal(addB.status, 200, addB.body.msg)
+  assert.equal(addB.body.data.quantity, 5)
+
+  const listAdmin = await api('GET', '/api/collection?current=1&size=10', { token: adminToken })
+  const adminRow = listAdmin.body.data.items.find((row: any) => row.inventoryItemId === item.id)
+  assert.equal(adminRow.quantity, 3)
+  assert.equal(adminRow.note, 'A 的收藏')
+  const listB2 = await api('GET', '/api/collection?current=1&size=10', { token: staffBToken })
+  assert.equal(listB2.body.data.summary.totalQuantity, 5)
+
+  // B 编辑自己的收藏不影响管理员
+  const editB = await api('PUT', `/api/collection/${item.id}`, {
+    token: staffBToken,
+    body: { quantity: 4, note: 'B 改备注' }
+  })
+  assert.equal(editB.status, 200, editB.body.msg)
+  assert.equal(editB.body.data.quantity, 4)
+  const listAdmin2 = await api('GET', '/api/collection?current=1&size=10', { token: adminToken })
+  const adminRow2 = listAdmin2.body.data.items.find((row: any) => row.inventoryItemId === item.id)
+  assert.equal(adminRow2.quantity, 3)
+  assert.equal(adminRow2.note, 'A 的收藏')
+
+  // B 移除自己的收藏，管理员仍保留；重复移除返回不存在
+  assert.equal((await api('DELETE', `/api/collection/${item.id}`, { token: staffBToken })).status, 200)
+  const listB3 = await api('GET', '/api/collection?current=1&size=10', { token: staffBToken })
+  assert.equal(listB3.body.data.summary.totalQuantity, 0)
+  const listAdmin3 = await api('GET', '/api/collection?current=1&size=10', { token: adminToken })
+  assert.equal(
+    listAdmin3.body.data.items.find((row: any) => row.inventoryItemId === item.id).quantity,
+    3
+  )
+  assert.equal((await api('DELETE', `/api/collection/${item.id}`, { token: staffBToken })).status, 404)
+
+  // 没有 menu:collection 的角色不能访问或修改个人库存
+  assert.equal((await api('GET', '/api/collection', { token: editorToken })).status, 403)
+  assert.equal(
+    (
+      await api('POST', '/api/collection', {
+        token: editorToken,
+        body: { inventoryItemId: item.id, quantity: 1 }
+      })
+    ).status,
+    403
+  )
+
+  // 个人库存操作不会改变共享可出售库存，也不会产生销售记录
+  const stockAfter = (await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body
+    .data.stock
+  assert.equal(stockAfter, stockBefore)
+  const stats = await api('GET', '/api/sales/stats', { token: adminToken })
+  assert.equal(stats.body.data.totalRecords, 0)
+})
+
+test('操作日志：记录共享库存售出/撤销与个人库存变更', async () => {
+  const logs = await api('GET', '/api/logs?current=1&size=100', { token: adminToken })
+  assert.equal(logs.status, 200)
+  const items = logs.body.data.items as Array<{ module: string; action: string; detail: unknown }>
+  assert.ok(items.some((log) => log.module === 'sales' && log.action === 'sale'))
+  assert.ok(items.some((log) => log.module === 'sales' && log.action === 'cancel_sale'))
+  assert.ok(items.some((log) => log.module === 'collection' && log.action === 'create'))
+  assert.ok(items.some((log) => log.module === 'collection' && log.action === 'update'))
+  assert.ok(items.some((log) => log.module === 'collection' && log.action === 'delete'))
+
+  const collectionUpdate = items.find(
+    (log) => log.module === 'collection' && log.action === 'update'
+  )
+  assert.ok(collectionUpdate && typeof collectionUpdate.detail === 'object')
+
+  // 没有操作日志菜单权限的角色不能查询日志
+  assert.equal((await api('GET', '/api/logs', { token: editorToken })).status, 403)
+})

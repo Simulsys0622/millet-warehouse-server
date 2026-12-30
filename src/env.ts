@@ -2,6 +2,7 @@ import 'dotenv/config'
 import path from 'node:path'
 
 const isProd = process.env.NODE_ENV === 'production'
+const isTest = process.env.NODE_ENV === 'test'
 const rawSecret = process.env.JWT_SECRET?.trim()
 
 if (isProd && (!rawSecret || rawSecret === 'replace-with-a-long-random-secret')) {
@@ -10,6 +11,7 @@ if (isProd && (!rawSecret || rawSecret === 'replace-with-a-long-random-secret'))
 
 export const env = {
   isProd,
+  isTest,
   host: process.env.HOST?.trim() || '127.0.0.1',
   port: Number(process.env.PORT || 8000),
   databasePath: path.resolve(

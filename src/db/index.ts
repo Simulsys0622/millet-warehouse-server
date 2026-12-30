@@ -340,7 +340,7 @@ function ensureDefaultSeries() {
   const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
   const insert = sqlite.prepare(`
     INSERT INTO series (ip_id, name, code, partner_name, release_date, sort_order, is_active, created_at)
-    VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?)
+    VALUES (?, ?, ?, ?, NULL, ?, 1, ?)
   `)
   const now = new Date().toISOString()
   for (const item of DEFAULT_SERIES) {

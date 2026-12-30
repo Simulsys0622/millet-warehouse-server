@@ -24,7 +24,7 @@ export async function buildApp() {
   initDatabase()
 
   const app = Fastify({
-    logger: env.isProd ? true : { level: 'info' }
+    logger: env.isTest ? false : env.isProd ? true : { level: 'info' }
   })
 
   await app.register(cors, {
