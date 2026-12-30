@@ -171,6 +171,24 @@ CREATE TABLE IF NOT EXISTS sales (
 CREATE INDEX IF NOT EXISTS idx_sales_user_sold_at ON sales(user_id, sold_at);
 CREATE INDEX IF NOT EXISTS idx_sales_item ON sales(inventory_item_id);`;
 
+const createOperationLogsTableSql = `
+CREATE TABLE IF NOT EXISTS operation_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  username TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL DEFAULT '',
+  module TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL DEFAULT '',
+  target_id INTEGER,
+  target_name TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_operation_logs_created ON operation_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_operation_logs_module ON operation_logs(module);`
+
 const createInventoryStocksTableSql = `
 CREATE TABLE IF NOT EXISTS inventory_stocks (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -180,6 +198,25 @@ CREATE TABLE IF NOT EXISTS inventory_stocks (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, inventory_item_id)
 );`
+
+const createInventorySaleStocksTableSql = `
+CREATE TABLE IF NOT EXISTS inventory_sale_stocks (
+  inventory_item_id INTEGER PRIMARY KEY REFERENCES inventory_items(id) ON DELETE CASCADE,
+  stock INTEGER NOT NULL DEFAULT 0,
+  in_inventory INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);`
+
+const createPersonalCollectionStocksTableSql = `
+CREATE TABLE IF NOT EXISTS personal_collection_stocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, inventory_item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_personal_collection_item ON personal_collection_stocks(inventory_item_id);`
 
 const createInventoryItemCharactersTableSql = `
 CREATE TABLE IF NOT EXISTS inventory_item_characters (
@@ -625,6 +662,34 @@ function migrateLegacyRolePermissions() {
   })()
 }
 
+/**
+ * 一次性迁移：首次创建操作日志表时，为已有的内置管理员角色补上「操作日志」菜单，
+ * 之后管理员在角色管理里自行调整不会被再次覆盖。
+ */
+function grantLogsMenuOnce(hadLogsTable: boolean) {
+  if (hadLogsTable) return
+  const rows = sqlite
+    .prepare("SELECT id, menus FROM roles WHERE code IN ('R_SUPER', 'R_ADMIN')")
+    .all() as Array<{ id: number; menus: string | null }>
+  const update = sqlite.prepare('UPDATE roles SET menus = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      if (!row.menus) continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(row.menus)
+      } catch {
+        continue
+      }
+      if (!Array.isArray(parsed)) continue
+      const menus = parsed.map(String)
+      if (menus.includes('menu:logs')) continue
+      menus.push('menu:logs')
+      update.run(JSON.stringify(menus), row.id)
+    }
+  })()
+}
+
 /** 内置角色：已存在的不覆盖后台修改过的权限配置 */
 function seedDefaultRoles() {
   const insert = sqlite.prepare(
@@ -715,11 +780,53 @@ function insertSeedInventoryWithCharacters() {
   }
 }
 
+/**
+ * 一次性迁移：升级到「公共可出售库存 + 个人收藏库存」时，把旧版按账号分开的库存记录
+ * 原样迁入各账号的个人收藏（旧数据视为个人收藏），公共可出售库存保持为空。
+ */
+function migrateLegacyStocksToPersonalCollection(hadCollectionTable: boolean) {
+  if (hadCollectionTable) return
+  const rows = sqlite
+    .prepare(
+      'SELECT user_id, inventory_item_id, stock, updated_at FROM inventory_stocks WHERE in_inventory = 1 OR stock > 0'
+    )
+    .all() as Array<{
+    user_id: number
+    inventory_item_id: number
+    stock: number
+    updated_at: string | null
+  }>
+  if (rows.length === 0) return
+  const insert = sqlite.prepare(`
+    INSERT OR IGNORE INTO personal_collection_stocks
+      (user_id, inventory_item_id, quantity, note, updated_at)
+    VALUES (?, ?, ?, '', ?)
+  `)
+  const now = new Date().toISOString()
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      insert.run(
+        row.user_id,
+        row.inventory_item_id,
+        Math.max(1, Number(row.stock ?? 1)),
+        row.updated_at ?? now
+      )
+    }
+  })()
+}
+
 /** 建表 + 数据迁移 + 首次启动时写入默认管理员、字典和示例库存 */
 export function initDatabase() {
   const hadInventoryTable =
     sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'").get() !==
     undefined
+  const hadLogsTable =
+    sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'operation_logs'").get() !==
+    undefined
+  const hadCollectionTable =
+    sqlite
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'personal_collection_stocks'")
+      .get() !== undefined
   sqlite.exec(createUsersTableSql)
   sqlite.exec(createRolesTableSql)
   ensureRolesMenusColumn()
@@ -730,6 +837,8 @@ export function initDatabase() {
   seedDefaultRoles()
   migrateLegacyRoleMenus()
   migrateLegacyRolePermissions()
+  grantLogsMenuOnce(hadLogsTable)
+  sqlite.exec(createOperationLogsTableSql)
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
@@ -745,6 +854,9 @@ export function initDatabase() {
   ensureInventoryStockTrackingColumn()
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
+  sqlite.exec(createInventorySaleStocksTableSql)
+  sqlite.exec(createPersonalCollectionStocksTableSql)
+  migrateLegacyStocksToPersonalCollection(hadCollectionTable)
   sqlite.exec(createInventoryItemCharactersTableSql)
   sqlite.exec(createSalesTableSql)
   ensureSalesUnitCostColumn()

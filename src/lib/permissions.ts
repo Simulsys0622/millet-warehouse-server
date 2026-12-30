@@ -60,7 +60,8 @@ export const MENU_PERMISSIONS = [
   'menu:sales',
   'menu:master-data',
   'menu:users',
-  'menu:roles'
+  'menu:roles',
+  'menu:logs'
 ] as const
 
 export type MenuPermission = (typeof MENU_PERMISSIONS)[number]

@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { db } from '../db/index.js'
 import { roles, users } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { writeOperationLog } from '../lib/audit.js'
 import { getPermissionsForUser, getRoleName, requireMenu } from '../plugins/auth.js'
 
 const requireUserMenu = requireMenu('menu:users')
@@ -102,6 +103,15 @@ export async function userRoutes(app: FastifyInstance) {
       })
       .returning()
       .get()
+    writeOperationLog(request, {
+      module: 'users',
+      action: 'create',
+      targetType: 'user',
+      targetId: inserted.id,
+      targetName: `${inserted.displayName}（@${inserted.username}）`,
+      summary: `新增账号「${inserted.displayName}」（@${inserted.username}），角色 ${roleCode}`,
+      detail: { username: inserted.username, displayName: inserted.displayName, role: roleCode }
+    })
     return ok(reply, serializeUser(inserted, request.user.sub), '账号已创建')
   })
 
@@ -130,6 +140,25 @@ export async function userRoutes(app: FastifyInstance) {
     db.update(users).set(patch).where(eq(users.id, id)).run()
     const updated = db.select().from(users).where(eq(users.id, id)).get()
     if (!updated) throw notFound('账号不存在')
+    const changes: string[] = []
+    if (target.displayName !== updated.displayName) {
+      changes.push(`显示名称 ${target.displayName} → ${updated.displayName}`)
+    }
+    if (target.role !== updated.role) changes.push(`角色 ${target.role} → ${updated.role}`)
+    if (Boolean(input.password)) changes.push('重置了密码')
+    writeOperationLog(request, {
+      module: 'users',
+      action: input.password && Object.keys(patch).length === 1 ? 'reset_password' : 'update',
+      targetType: 'user',
+      targetId: id,
+      targetName: `${updated.displayName}（@${updated.username}）`,
+      summary: `编辑账号「${updated.displayName}」（@${updated.username}）${changes.length > 0 ? `：${changes.join('，')}` : ''}`,
+      detail: {
+        before: { displayName: target.displayName, role: target.role },
+        after: { displayName: updated.displayName, role: updated.role },
+        passwordChanged: Boolean(input.password)
+      }
+    })
     return ok(reply, serializeUser(updated, request.user.sub), '账号已更新')
   })
 
@@ -144,6 +173,15 @@ export async function userRoutes(app: FastifyInstance) {
       throw badRequest('至少需要保留一个管理员账号')
     }
     db.delete(users).where(eq(users.id, id)).run()
+    writeOperationLog(request, {
+      module: 'users',
+      action: 'delete',
+      targetType: 'user',
+      targetId: id,
+      targetName: `${target.displayName}（@${target.username}）`,
+      summary: `删除账号「${target.displayName}」（@${target.username}）`,
+      detail: { username: target.username, displayName: target.displayName, role: target.role }
+    })
     return ok(reply, null, '账号已删除')
   })
 }

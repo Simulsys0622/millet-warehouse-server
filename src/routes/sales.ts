@@ -7,12 +7,14 @@ import {
   characters,
   inventoryItemCharacters,
   inventoryItems,
-  inventoryStocks,
+  inventorySaleStocks,
   ips,
   sales,
-  series as seriesTable
+  series as seriesTable,
+  users
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { writeOperationLog } from '../lib/audit.js'
 import { requireAuth, requirePermission } from '../plugins/auth.js'
 
 const CST_OFFSET_MS = 8 * 60 * 60 * 1000
@@ -88,7 +90,9 @@ const saleSelect = {
   itemPrice: inventoryItems.price,
   ip: ips.name,
   category: categories.name,
-  series: seriesTable.name
+  series: seriesTable.name,
+  sellerName: users.displayName,
+  sellerUsername: users.username
 }
 
 function baseSaleQuery() {
@@ -99,6 +103,7 @@ function baseSaleQuery() {
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+    .innerJoin(users, eq(sales.userId, users.id))
 }
 
 /** 给售出记录补上商品角色、完整展示名称、成本金额与利润 */
@@ -145,22 +150,22 @@ function attachSaleDetails<
   })
 }
 
-function getSaleById(id: number, userId: number) {
-  const row = baseSaleQuery()
-    .where(and(eq(sales.userId, userId), eq(sales.id, id)))
-    .get()
+function getSaleById(id: number) {
+  const row = baseSaleQuery().where(eq(sales.id, id)).get()
   if (!row) return undefined
   return attachSaleDetails([row])[0]
 }
 
-function buildSaleConditions(userId: number, query: z.infer<typeof salesPageQuerySchema>) {
-  const conditions: SQL[] = [eq(sales.userId, userId)]
+function buildSaleConditions(query: z.infer<typeof salesPageQuerySchema>) {
+  const conditions: SQL[] = []
   if (query.keyword) {
     const like = `%${query.keyword.toLowerCase()}%`
     conditions.push(sql`(
       lower(${inventoryItems.sku}) like ${like}
       or lower(${categories.name}) like ${like}
       or lower(coalesce(${seriesTable.name}, '')) like ${like}
+      or lower(${users.displayName}) like ${like}
+      or lower(${users.username}) like ${like}
       or exists (
         select 1
         from inventory_item_characters ic
@@ -183,12 +188,11 @@ export async function salesRoutes(app: FastifyInstance) {
   /** 销售记录分页列表 + 当前筛选条件下的汇总 */
   app.get('/api/sales', { preHandler: requireAuth }, async (request, reply) => {
     const query = salesPageQuerySchema.parse(request.query)
-    const userId = request.user.sub
     if (query.startDate && query.endDate && query.startDate > query.endDate) {
       throw badRequest('开始日期不能晚于结束日期')
     }
-    const conditions = buildSaleConditions(userId, query)
-    const where = and(...conditions)
+    const conditions = buildSaleConditions(query)
+    const where = conditions.length > 0 ? and(...conditions) : undefined
     const start = (query.current - 1) * query.size
 
     const countRow = db
@@ -201,8 +205,10 @@ export async function salesRoutes(app: FastifyInstance) {
       })
       .from(sales)
       .innerJoin(inventoryItems, eq(sales.inventoryItemId, inventoryItems.id))
+      .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .innerJoin(users, eq(sales.userId, users.id))
       .where(where)
       .get()
 
@@ -236,8 +242,7 @@ export async function salesRoutes(app: FastifyInstance) {
   })
 
   /** 工作台收入统计：累计 / 本月 / 今日收入、近 14 天趋势与最近售出 */
-  app.get('/api/sales/stats', { preHandler: requireAuth }, async (request, reply) => {
-    const userId = request.user.sub
+  app.get('/api/sales/stats', { preHandler: requireAuth }, async (_request, reply) => {
     const rows = db
       .select({
         quantity: sales.quantity,
@@ -246,7 +251,6 @@ export async function salesRoutes(app: FastifyInstance) {
         soldAt: sales.soldAt
       })
       .from(sales)
-      .where(eq(sales.userId, userId))
       .all()
 
     const nowCst = new Date(Date.now() + CST_OFFSET_MS)
@@ -312,7 +316,6 @@ export async function salesRoutes(app: FastifyInstance) {
     }
 
     const recentRows = baseSaleQuery()
-      .where(eq(sales.userId, userId))
       .orderBy(desc(sales.soldAt), desc(sales.id))
       .limit(5)
       .all()
@@ -345,7 +348,7 @@ export async function salesRoutes(app: FastifyInstance) {
     })
   })
 
-  /** 记录一笔售出：校验当前账号库存并自动扣减 */
+  /** 记录一笔售出：校验全店共享的可出售库存并自动扣减 */
   app.post('/api/sales', { preHandler: requirePermission('sales:edit') }, async (request, reply) => {
     const input = createSaleSchema.parse(request.body)
     const userId = request.user.sub
@@ -359,18 +362,16 @@ export async function salesRoutes(app: FastifyInstance) {
     if (!item) throw badRequest('售出商品不存在或已被删除')
 
     const stockRow = db
-      .select({ stock: inventoryStocks.stock, inInventory: inventoryStocks.inInventory })
-      .from(inventoryStocks)
-      .where(
-        and(
-          eq(inventoryStocks.userId, userId),
-          eq(inventoryStocks.inventoryItemId, input.inventoryItemId)
-        )
-      )
+      .select({
+        stock: inventorySaleStocks.stock,
+        inInventory: inventorySaleStocks.inInventory
+      })
+      .from(inventorySaleStocks)
+      .where(eq(inventorySaleStocks.inventoryItemId, input.inventoryItemId))
       .get()
     const available = stockRow?.stock ?? 0
     if (!stockRow || stockRow.inInventory !== 1 || available < input.quantity) {
-      throw badRequest(`库存不足，当前可售 ${available} 件`)
+      throw badRequest(`可出售库存不足，当前可售 ${available} 件`)
     }
 
     const soldAt = parseSoldAt(input.soldAt)
@@ -395,20 +396,36 @@ export async function salesRoutes(app: FastifyInstance) {
         .returning({ id: sales.id })
         .get()
 
-      tx.update(inventoryStocks)
+      tx.update(inventorySaleStocks)
         .set({ stock: available - input.quantity, inInventory: 1, updatedAt: now })
-        .where(
-          and(
-            eq(inventoryStocks.userId, userId),
-            eq(inventoryStocks.inventoryItemId, input.inventoryItemId)
-          )
-        )
+        .where(eq(inventorySaleStocks.inventoryItemId, input.inventoryItemId))
         .run()
 
       return result
     })
 
-    return ok(reply, getSaleById(inserted.id, userId), '售出记录已创建')
+    const created = getSaleById(inserted.id)
+    writeOperationLog(request, {
+      module: 'sales',
+      action: 'sale',
+      targetType: 'sale',
+      targetId: inserted.id,
+      targetName: created?.itemName ?? '',
+      summary: `售出「${created?.itemName ?? ''}」${input.quantity} 件，单价 ¥${input.unitPrice}，合计 ¥${totalAmount}（库存 ${available} → ${available - input.quantity}）`,
+      detail: {
+        inventoryItemId: input.inventoryItemId,
+        quantity: input.quantity,
+        unitPrice: input.unitPrice,
+        totalAmount,
+        channel: input.channel,
+        buyer: input.buyer,
+        note: input.note,
+        soldAt,
+        beforeStock: available,
+        afterStock: available - input.quantity
+      }
+    })
+    return ok(reply, created, '售出记录已创建')
   })
 
   /** 撤销售出：删除记录并恢复当前账号库存 */
@@ -417,47 +434,51 @@ export async function salesRoutes(app: FastifyInstance) {
     { preHandler: requirePermission('sales:edit') },
     async (request, reply) => {
       const { id } = idParamsSchema.parse(request.params)
-      const userId = request.user.sub
-      const existing = db
-        .select()
-        .from(sales)
-        .where(and(eq(sales.id, id), eq(sales.userId, userId)))
-        .get()
+      const existing = db.select().from(sales).where(eq(sales.id, id)).get()
       if (!existing) throw notFound('售出记录不存在或已被删除')
+      const existingDetail = getSaleById(id)
 
       const now = nowIso()
       db.transaction((tx) => {
         tx.delete(sales).where(eq(sales.id, id)).run()
         const stockRow = tx
-          .select({ stock: inventoryStocks.stock })
-          .from(inventoryStocks)
-          .where(
-            and(
-              eq(inventoryStocks.userId, userId),
-              eq(inventoryStocks.inventoryItemId, existing.inventoryItemId)
-            )
-          )
+          .select({ stock: inventorySaleStocks.stock })
+          .from(inventorySaleStocks)
+          .where(eq(inventorySaleStocks.inventoryItemId, existing.inventoryItemId))
           .get()
         if (stockRow) {
-          tx.update(inventoryStocks)
+          tx.update(inventorySaleStocks)
             .set({ stock: stockRow.stock + existing.quantity, inInventory: 1, updatedAt: now })
-            .where(
-              and(
-                eq(inventoryStocks.userId, userId),
-                eq(inventoryStocks.inventoryItemId, existing.inventoryItemId)
-              )
-            )
+            .where(eq(inventorySaleStocks.inventoryItemId, existing.inventoryItemId))
             .run()
         } else {
-          tx.insert(inventoryStocks)
+          tx.insert(inventorySaleStocks)
             .values({
-              userId,
               inventoryItemId: existing.inventoryItemId,
               stock: existing.quantity,
               inInventory: 1,
               updatedAt: now
             })
             .run()
+        }
+      })
+
+      writeOperationLog(request, {
+        module: 'sales',
+        action: 'cancel_sale',
+        targetType: 'sale',
+        targetId: id,
+        targetName: existingDetail?.itemName ?? '',
+        summary: `撤销售出「${existingDetail?.itemName ?? ''}」${existing.quantity} 件，金额 ¥${existing.totalAmount}，库存已恢复`,
+        detail: {
+          inventoryItemId: existing.inventoryItemId,
+          quantity: existing.quantity,
+          unitPrice: existing.unitPrice,
+          totalAmount: existing.totalAmount,
+          channel: existing.channel,
+          buyer: existing.buyer,
+          note: existing.note,
+          soldAt: existing.soldAt
         }
       })
 

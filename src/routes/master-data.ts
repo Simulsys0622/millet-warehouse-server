@@ -12,6 +12,7 @@ import {
   series
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { writeOperationLog } from '../lib/audit.js'
 import { requireAuth, requirePermission } from '../plugins/auth.js'
 
 const idParamsSchema = z.object({
@@ -135,6 +136,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
       })
       .returning({ id: categories.id })
       .get()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'create',
+      targetType: 'category',
+      targetId: inserted.id,
+      targetName: input.name,
+      summary: `新增品类「${input.name}」`,
+      detail: { name: input.name, sortOrder: input.sortOrder }
+    })
     return ok(reply, getCategory(inserted.id), '品类已新增')
     }
   )
@@ -164,6 +174,13 @@ export async function masterDataRoutes(app: FastifyInstance) {
             .run()
         })
       })
+      writeOperationLog(request, {
+        module: 'master-data',
+        action: 'reorder',
+        targetType: 'category',
+        summary: '调整品类排序',
+        detail: { ids }
+      })
       return ok(
         reply,
         db.select().from(categories).orderBy(categories.sortOrder, categories.id).all(),
@@ -191,6 +208,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
       .set({ name: input.name, sortOrder: input.sortOrder })
       .where(eq(categories.id, id))
       .run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'update',
+      targetType: 'category',
+      targetId: id,
+      targetName: input.name,
+      summary: `编辑品类「${existing.name}」${existing.name !== input.name ? ` → 「${input.name}」` : ''}`,
+      detail: { before: existing, after: { ...existing, name: input.name, sortOrder: input.sortOrder } }
+    })
     return ok(reply, getCategory(id), '品类已保存')
     }
   )
@@ -216,6 +242,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
     if (used) throw badRequest('该品类正在被商品使用，不能删除')
 
     db.delete(categories).where(eq(categories.id, id)).run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'delete',
+      targetType: 'category',
+      targetId: id,
+      targetName: existing.name,
+      summary: `删除品类「${existing.name}」`,
+      detail: { name: existing.name, code: existing.code }
+    })
     return ok(reply, null, '品类已删除')
     }
   )
@@ -252,6 +287,20 @@ export async function masterDataRoutes(app: FastifyInstance) {
       })
       .returning({ id: series.id })
       .get()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'create',
+      targetType: 'series',
+      targetId: inserted.id,
+      targetName: input.name,
+      summary: `新增系列「${input.name}」`,
+      detail: {
+        name: input.name,
+        ipId: input.ipId,
+        partnerName: normalizeOptional(input.partnerName),
+        releaseDate: normalizeOptional(input.releaseDate)
+      }
+    })
     return ok(reply, getSeries(inserted.id), '系列已新增')
     }
   )
@@ -280,6 +329,13 @@ export async function masterDataRoutes(app: FastifyInstance) {
             .where(eq(series.id, id))
             .run()
         })
+      })
+      writeOperationLog(request, {
+        module: 'master-data',
+        action: 'reorder',
+        targetType: 'series',
+        summary: '调整系列排序',
+        detail: { ids }
       })
       return ok(
         reply,
@@ -325,6 +381,25 @@ export async function masterDataRoutes(app: FastifyInstance) {
       })
       .where(eq(series.id, id))
       .run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'update',
+      targetType: 'series',
+      targetId: id,
+      targetName: input.name,
+      summary: `编辑系列「${existing.name}」${existing.name !== input.name ? ` → 「${input.name}」` : ''}`,
+      detail: {
+        before: existing,
+        after: {
+          ...existing,
+          ipId: input.ipId,
+          name: input.name,
+          partnerName: normalizeOptional(input.partnerName),
+          releaseDate: normalizeOptional(input.releaseDate),
+          sortOrder: input.sortOrder
+        }
+      }
+    })
     return ok(reply, getSeries(id), '系列已保存')
     }
   )
@@ -344,6 +419,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
     if (used) throw badRequest('该系列正在被商品使用，不能删除')
 
     db.delete(series).where(eq(series.id, id)).run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'delete',
+      targetType: 'series',
+      targetId: id,
+      targetName: existing.name,
+      summary: `删除系列「${existing.name}」`,
+      detail: { name: existing.name, code: existing.code, ipId: existing.ipId }
+    })
     return ok(reply, null, '系列已删除')
     }
   )
@@ -375,6 +459,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
       })
       .returning({ id: characters.id })
       .get()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'create',
+      targetType: 'character',
+      targetId: inserted.id,
+      targetName: input.name,
+      summary: `新增角色「${input.name}」`,
+      detail: { name: input.name, ipId: input.ipId, version: input.version }
+    })
     return ok(reply, getCharacter(inserted.id), '角色已新增')
     }
   )
@@ -414,6 +507,24 @@ export async function masterDataRoutes(app: FastifyInstance) {
       })
       .where(eq(characters.id, id))
       .run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'update',
+      targetType: 'character',
+      targetId: id,
+      targetName: input.name,
+      summary: `编辑角色「${existing.name}」${existing.name !== input.name ? ` → 「${input.name}」` : ''}`,
+      detail: {
+        before: existing,
+        after: {
+          ...existing,
+          ipId: input.ipId,
+          name: input.name,
+          version: input.version,
+          sortOrder: input.sortOrder
+        }
+      }
+    })
     return ok(reply, getCharacter(id), '角色已保存')
     }
   )
@@ -433,6 +544,15 @@ export async function masterDataRoutes(app: FastifyInstance) {
     if (linked) throw badRequest('该角色正在被商品使用，不能删除')
 
     db.delete(characters).where(eq(characters.id, id)).run()
+    writeOperationLog(request, {
+      module: 'master-data',
+      action: 'delete',
+      targetType: 'character',
+      targetId: id,
+      targetName: existing.name,
+      summary: `删除角色「${existing.name}」`,
+      detail: { name: existing.name, ipId: existing.ipId, version: existing.version }
+    })
     return ok(reply, null, '角色已删除')
     }
   )

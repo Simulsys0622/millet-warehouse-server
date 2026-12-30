@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { db } from '../db/index.js'
 import { roles, users } from '../db/schema.js'
 import { badRequest, conflict, notFound, ok } from '../lib/http.js'
+import { writeOperationLog } from '../lib/audit.js'
 import {
   BUTTON_PERMISSIONS,
   MENU_PERMISSIONS,
@@ -140,6 +141,15 @@ export async function roleRoutes(app: FastifyInstance) {
       })
       .returning()
       .get()
+    writeOperationLog(request, {
+      module: 'roles',
+      action: 'create',
+      targetType: 'role',
+      targetId: inserted.id,
+      targetName: `${inserted.name}（${inserted.code}）`,
+      summary: `新增角色「${inserted.name}」（${inserted.code}），菜单 ${menus.length} 项、操作 ${permissions.length} 项`,
+      detail: { code: inserted.code, name: inserted.name, description: inserted.description, menus, permissions }
+    })
     return ok(reply, serializeRole(inserted), '角色已新增')
   })
 
@@ -174,6 +184,35 @@ export async function roleRoutes(app: FastifyInstance) {
     db.update(roles).set(patch).where(eq(roles.id, id)).run()
     const updated = db.select().from(roles).where(eq(roles.id, id)).get()
     if (!updated) throw notFound('角色不存在')
+    const changes: string[] = []
+    if (target.name !== updated.name) changes.push(`名称 ${target.name} → ${updated.name}`)
+    if (nextPermissions !== undefined) changes.push(`操作权限 ${nextPermissions.length} 项`)
+    if (nextMenus !== undefined) changes.push(`菜单权限 ${nextMenus.length} 项`)
+    if (input.description !== undefined && target.description !== updated.description) {
+      changes.push('修改了描述')
+    }
+    writeOperationLog(request, {
+      module: 'roles',
+      action: 'update',
+      targetType: 'role',
+      targetId: id,
+      targetName: `${updated.name}（${updated.code}）`,
+      summary: `编辑角色「${updated.name}」（${updated.code}）${changes.length > 0 ? `：${changes.join('，')}` : ''}`,
+      detail: {
+        before: {
+          name: target.name,
+          description: target.description,
+          menus: target.menus,
+          permissions: target.permissions
+        },
+        after: {
+          name: updated.name,
+          description: updated.description,
+          menus: updated.menus,
+          permissions: updated.permissions
+        }
+      }
+    })
     return ok(reply, serializeRole(updated), '角色已更新')
   })
 
@@ -186,6 +225,15 @@ export async function roleRoutes(app: FastifyInstance) {
     const count = countUsers(target.code)
     if (count > 0) throw badRequest(`该角色下还有 ${count} 个账号，请先调整账号角色`)
     db.delete(roles).where(eq(roles.id, id)).run()
+    writeOperationLog(request, {
+      module: 'roles',
+      action: 'delete',
+      targetType: 'role',
+      targetId: id,
+      targetName: `${target.name}（${target.code}）`,
+      summary: `删除角色「${target.name}」（${target.code}）`,
+      detail: { code: target.code, name: target.name }
+    })
     return ok(reply, null, '角色已删除')
   })
 }

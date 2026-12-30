@@ -15,6 +15,8 @@ import { salesRoutes } from './routes/sales.js'
 import { uploadRoutes } from './routes/uploads.js'
 import { userRoutes } from './routes/users.js'
 import { roleRoutes } from './routes/roles.js'
+import { logRoutes } from './routes/logs.js'
+import { collectionRoutes } from './routes/collection.js'
 import { AppError } from './lib/http.js'
 import { cleanupOrphanedUploads } from './lib/uploads.js'
 
@@ -83,6 +85,8 @@ export async function buildApp() {
   await app.register(profileRoutes)
   await app.register(userRoutes)
   await app.register(roleRoutes)
+  await app.register(logRoutes)
+  await app.register(collectionRoutes)
   await app.register(salesRoutes)
   await app.register(uploadRoutes)
 

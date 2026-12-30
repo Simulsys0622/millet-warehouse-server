@@ -117,6 +117,34 @@ export const inventoryStocks = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.inventoryItemId] })]
 )
 
+/** 全店共享的可出售库存：所有账号看到和操作的同一份库存 */
+export const inventorySaleStocks = sqliteTable('inventory_sale_stocks', {
+  inventoryItemId: integer('inventory_item_id')
+    .primaryKey()
+    .references(() => inventoryItems.id, { onDelete: 'cascade' }),
+  stock: integer('stock').notNull().default(0),
+  /** 1 表示该商品已加入可出售库存列表（库存为 0 时仍保留，用于售罄统计） */
+  inInventory: integer('in_inventory').notNull().default(0),
+  updatedAt: text('updated_at').notNull()
+})
+
+/** 账号个人收藏库存：每个账号独立，不参与出售 */
+export const personalCollectionStocks = sqliteTable(
+  'personal_collection_stocks',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    inventoryItemId: integer('inventory_item_id')
+      .notNull()
+      .references(() => inventoryItems.id, { onDelete: 'cascade' }),
+    quantity: integer('quantity').notNull().default(1),
+    note: text('note').notNull().default(''),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.inventoryItemId] })]
+)
+
 /** 商品 ↔ 角色 多对多；sortOrder 保留「今汐 / 守岸人 / 椿」的展示顺序 */
 export const inventoryItemCharacters = sqliteTable(
   'inventory_item_characters',
@@ -153,6 +181,25 @@ export const sales = sqliteTable('sales', {
   buyer: text('buyer').notNull().default(''),
   note: text('note').notNull().default(''),
   soldAt: text('sold_at').notNull(),
+  createdAt: text('created_at').notNull()
+})
+
+/** 操作日志：记录库存、销售、资料、账号权限等关键操作 */
+export const operationLogs = sqliteTable('operation_logs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id').notNull(),
+  username: text('username').notNull().default(''),
+  displayName: text('display_name').notNull().default(''),
+  /** 模块：inventory / merch / sales / master-data / users / roles */
+  module: text('module').notNull(),
+  /** 动作：create / update / delete / stock_in / remove / sale / cancel_sale / reorder */
+  action: text('action').notNull(),
+  targetType: text('target_type').notNull().default(''),
+  targetId: integer('target_id'),
+  targetName: text('target_name').notNull().default(''),
+  summary: text('summary').notNull().default(''),
+  /** JSON：记录改前改后等扩展信息，空字符串表示无 */
+  detail: text('detail').notNull().default(''),
   createdAt: text('created_at').notNull()
 })
 

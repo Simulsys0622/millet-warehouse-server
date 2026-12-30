@@ -12,11 +12,13 @@ import {
   characters,
   inventoryItemCharacters,
   inventoryItems,
-  inventoryStocks,
+  inventorySaleStocks,
   ips,
+  personalCollectionStocks,
   series as seriesTable
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { writeOperationLog } from '../lib/audit.js'
 import { removeUploadIfUnreferenced } from '../lib/uploads.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
@@ -137,19 +139,19 @@ function getInventoryOrderBy(query: z.infer<typeof inventoryPageQuerySchema>) {
   }
   const sortColumns = {
     price: inventoryItems.price,
-    stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
+    stock: sql<number>`coalesce(${inventorySaleStocks.stock}, 0)`,
     status: inventoryItems.status
   }
   return [direction(sortColumns[sortBy]), desc(inventoryItems.id)]
 }
 
-/** 查询全账号共享的周边档案，并 LEFT JOIN 出当前账号自己的库存数量 */
-function baseQuery(userId: number) {
+/** 查询全账号共享的周边档案，并 LEFT JOIN 出全店共享的可出售库存数量 */
+function baseQuery() {
   return db
     .select({
       ...getTableColumns(inventoryItems),
-      stock: sql<number>`coalesce(${inventoryStocks.stock}, 0)`,
-      inInventory: sql<number>`coalesce(${inventoryStocks.inInventory}, 0)`,
+      stock: sql<number>`coalesce(${inventorySaleStocks.stock}, 0)`,
+      inInventory: sql<number>`coalesce(${inventorySaleStocks.inInventory}, 0)`,
       ip: ips.name,
       category: categories.name,
       series: seriesTable.name
@@ -158,13 +160,7 @@ function baseQuery(userId: number) {
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
-    .leftJoin(
-      inventoryStocks,
-      and(
-        eq(inventoryStocks.inventoryItemId, inventoryItems.id),
-        eq(inventoryStocks.userId, userId)
-      )
-    )
+    .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
 }
 
 /**
@@ -200,17 +196,17 @@ function attachRoles<T extends { id: number; category: string; series: string | 
   })
 }
 
-function findById(id: number, userId: number) {
-  const row = baseQuery(userId).where(eq(inventoryItems.id, id)).get()
+function findById(id: number) {
+  const row = baseQuery().where(eq(inventoryItems.id, id)).get()
   if (!row) return undefined
   return attachRoles([row])[0]
 }
 
-/** 周边管理列表：全账号共享的周边档案（stock 为当前账号库存，仅用于展示） */
-function listArchive(userId: number) {
+/** 周边管理列表：全账号共享的周边档案（stock 为共享可出售库存，仅用于展示） */
+function listArchive() {
   // 与周边管理列表保持同一顺序：品类 → 角色版本倒序 → 系列 → 新建 ID 倒序
   return attachRoles(
-    baseQuery(userId)
+    baseQuery()
       .orderBy(
         asc(categories.sortOrder),
         asc(categories.name),
@@ -318,27 +314,28 @@ function getReferenceData() {
  * 只有库存 > 0 或已经在当前账号库存列表里的商品才保留库存记录，
  * 尚未入库的公共周边档案即使编辑时库存填 0，也不会自动加入当前账号库存。
  */
-function setAccountStock(userId: number, itemId: number, stock: number, updatedAt: string) {
+/** 更新全店共享的可出售库存；库存为 0 时保留已加入列表的标记，用于售罄统计 */
+function setSaleStock(itemId: number, stock: number, updatedAt: string) {
   const existing = db
     .select({
-      inventoryItemId: inventoryStocks.inventoryItemId,
-      inInventory: inventoryStocks.inInventory
+      inventoryItemId: inventorySaleStocks.inventoryItemId,
+      inInventory: inventorySaleStocks.inInventory
     })
-    .from(inventoryStocks)
-    .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
+    .from(inventorySaleStocks)
+    .where(eq(inventorySaleStocks.inventoryItemId, itemId))
     .get()
   if (existing) {
-    db.update(inventoryStocks)
+    db.update(inventorySaleStocks)
       .set({
         stock,
         inInventory: existing.inInventory === 1 || stock > 0 ? 1 : 0,
         updatedAt
       })
-      .where(and(eq(inventoryStocks.userId, userId), eq(inventoryStocks.inventoryItemId, itemId)))
+      .where(eq(inventorySaleStocks.inventoryItemId, itemId))
       .run()
   } else if (stock > 0) {
-    db.insert(inventoryStocks)
-      .values({ userId, inventoryItemId: itemId, stock, inInventory: 1, updatedAt })
+    db.insert(inventorySaleStocks)
+      .values({ inventoryItemId: itemId, stock, inInventory: 1, updatedAt })
       .run()
   }
 }
@@ -435,27 +432,20 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, getReferenceData())
   })
 
-  /** 当前账号库存列表：筛选、分页和汇总均由 SQLite 执行 */
+  /** 全店共享的可出售库存列表：筛选、分页和汇总均由 SQLite 执行 */
   app.get('/api/inventory', { preHandler: requireAuth }, async (request, reply) => {
     const query = inventoryPageQuerySchema.parse(request.query)
-    const userId = request.user.sub
     const summaryRow = db
       .select({
-        totalSku: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then 1 else 0 end), 0)`,
-        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
-        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
-        totalStock: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then ${inventoryStocks.stock} else 0 end), 0)`,
-        totalValue: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} > 0 then ${inventoryItems.price} * ${inventoryStocks.stock} else 0 end), 0)`,
-        outCount: sql<number>`coalesce(sum(case when coalesce(${inventoryStocks.inInventory}, 0) = 1 and ${inventoryStocks.stock} <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
+        totalSku: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then 1 else 0 end), 0)`,
+        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
+        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
+        totalStock: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then ${inventorySaleStocks.stock} else 0 end), 0)`,
+        totalValue: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then ${inventoryItems.price} * ${inventorySaleStocks.stock} else 0 end), 0)`,
+        outCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
       })
       .from(inventoryItems)
-      .leftJoin(
-        inventoryStocks,
-        and(
-          eq(inventoryStocks.inventoryItemId, inventoryItems.id),
-          eq(inventoryStocks.userId, userId)
-        )
-      )
+      .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
       .get()!
     const summary = {
       totalSku: Number(summaryRow.totalSku),
@@ -469,13 +459,13 @@ export async function inventoryRoutes(app: FastifyInstance) {
     if (query.level === 'out') {
       conditions.push(
         eq(inventoryItems.status, 'on_sale'),
-        eq(inventoryStocks.inInventory, 1),
-        sql`${inventoryStocks.stock} <= 0`
+        eq(inventorySaleStocks.inInventory, 1),
+        sql`${inventorySaleStocks.stock} <= 0`
       )
     } else {
       conditions.push(
-        eq(inventoryStocks.inInventory, 1),
-        sql`${inventoryStocks.stock} > 0`
+        eq(inventorySaleStocks.inInventory, 1),
+        sql`${inventorySaleStocks.stock} > 0`
       )
       if (query.level === 'ok') conditions.push(eq(inventoryItems.status, 'on_sale'))
       if (query.level === 'off') conditions.push(eq(inventoryItems.status, 'off_shelf'))
@@ -488,17 +478,11 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
-      .leftJoin(
-        inventoryStocks,
-        and(
-          eq(inventoryStocks.inventoryItemId, inventoryItems.id),
-          eq(inventoryStocks.userId, userId)
-        )
-      )
+      .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
       .where(where)
       .get()
     const items = attachRoles(
-      baseQuery(userId)
+      baseQuery()
         .where(where)
         .orderBy(...getInventoryOrderBy(query))
         .limit(query.size)
@@ -530,7 +514,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .where(where)
       .get()
     const items = attachRoles(
-      baseQuery(request.user.sub)
+      baseQuery()
         .where(where)
         .orderBy(
           asc(categories.sortOrder),
@@ -551,14 +535,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
     })
   })
 
-  /** 全量周边档案：库存管理的快速入库 / 售罄统计使用 */
-  app.get('/api/merch/all', { preHandler: requireAuth }, async (request, reply) => {
-    return ok(reply, listArchive(request.user.sub))
+  /** 全量周边档案：快速入库 / 售罄统计 / 收藏选择使用 */
+  app.get('/api/merch/all', { preHandler: requireAuth }, async (_request, reply) => {
+    return ok(reply, listArchive())
   })
 
   app.get('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
-    const row = findById(id, request.user.sub)
+    const row = findById(id)
     if (!row) throw notFound('商品不存在或已被删除')
     return ok(reply, row)
   })
@@ -596,9 +580,28 @@ export async function inventoryRoutes(app: FastifyInstance) {
       })
       .returning({ id: inventoryItems.id })
       .get()
-    setAccountStock(request.user.sub, inserted.id, stock, now)
+    setSaleStock(inserted.id, stock, now)
     syncItemCharacters(inserted.id, ipId, roleText)
-    return ok(reply, findById(inserted.id, request.user.sub), '商品已新增')
+    const created = findById(inserted.id)
+    writeOperationLog(request, {
+      module: 'inventory',
+      action: 'create',
+      targetType: 'inventory_item',
+      targetId: inserted.id,
+      targetName: created?.name ?? '',
+      summary: `新增商品「${created?.name ?? ''}」，初始库存 ${stock} 件`,
+      detail: {
+        stock,
+        price: fields.price,
+        status: fields.status,
+        ip: ipName,
+        category: categoryName,
+        role: roleText,
+        seriesId,
+        note: fields.note
+      }
+    })
+    return ok(reply, created, '商品已新增')
   })
 
   app.put(
@@ -607,7 +610,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = inventoryInputSchema.parse(request.body)
-    const existing = findById(id, request.user.sub)
+    const existing = findById(id)
     if (!existing) throw notFound('商品不存在或已被删除')
 
     const {
@@ -645,51 +648,130 @@ export async function inventoryRoutes(app: FastifyInstance) {
       })
       .where(eq(inventoryItems.id, id))
       .run()
-    setAccountStock(request.user.sub, id, stock, now)
+    setSaleStock(id, stock, now)
     syncItemCharacters(id, ipId, roleText)
     if (existing.imageUrl !== nextImageUrl) removeUploadIfUnreferenced(existing.imageUrl)
 
-    return ok(reply, findById(id, request.user.sub), '库存信息已保存')
+    const updated = findById(id)
+    const changes: string[] = []
+    if (existing.stock !== stock) changes.push(`库存 ${existing.stock} → ${stock}`)
+    if (existing.price !== fields.price) changes.push(`售价 ¥${existing.price} → ¥${fields.price}`)
+    if (existing.status !== fields.status) {
+      const label = (value: string) => (value === 'on_sale' ? '在售' : '下架')
+      changes.push(`状态 ${label(existing.status)} → ${label(fields.status)}`)
+    }
+    if (existing.ip !== ipName) changes.push(`IP ${existing.ip} → ${ipName}`)
+    if (existing.category !== categoryName) changes.push(`品类 ${existing.category} → ${categoryName}`)
+    if ((existing.role || '') !== (roleText || '')) {
+      changes.push(`角色 ${existing.role || '无'} → ${roleText || '无'}`)
+    }
+    if (existing.seriesId !== seriesId) changes.push('系列已调整')
+    if (existing.note !== fields.note) changes.push('备注已修改')
+    if (existing.imageUrl !== nextImageUrl) changes.push('商品图片已更换')
+    writeOperationLog(request, {
+      module: 'inventory',
+      action: 'update',
+      targetType: 'inventory_item',
+      targetId: id,
+      targetName: updated?.name ?? existing.name,
+      summary: `编辑商品「${updated?.name ?? existing.name}」${changes.length > 0 ? `：${changes.join('，')}` : ''}`,
+      detail: {
+        before: {
+          name: existing.name,
+          stock: existing.stock,
+          price: existing.price,
+          status: existing.status,
+          ip: existing.ip,
+          category: existing.category,
+          role: existing.role,
+          seriesId: existing.seriesId,
+          note: existing.note
+        },
+        after: {
+          name: updated?.name ?? existing.name,
+          stock,
+          price: fields.price,
+          status: fields.status,
+          ip: ipName,
+          category: categoryName,
+          role: roleText,
+          seriesId,
+          note: fields.note
+        }
+      }
+    })
+
+    return ok(reply, updated, '库存信息已保存')
   })
 
   /** 快捷入库：只接收数量，直接累加到现有库存 */
   app.post('/api/inventory/:id/stock-in', { preHandler: requirePermission('inventory:edit') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const { quantity } = stockInSchema.parse(request.body)
-    const existing = findById(id, request.user.sub)
+    const existing = findById(id)
     if (!existing) throw notFound('商品不存在或已被删除')
 
-    setAccountStock(
-      request.user.sub,
-      id,
-      existing.stock + quantity,
-      new Date().toISOString()
-    )
+    setSaleStock(id, existing.stock + quantity, new Date().toISOString())
 
-    return ok(reply, findById(id, request.user.sub), `已入库 ${quantity} 件`)
+    const afterStock = existing.stock + quantity
+    writeOperationLog(request, {
+      module: 'inventory',
+      action: 'stock_in',
+      targetType: 'inventory_item',
+      targetId: id,
+      targetName: existing.name,
+      summary: `商品「${existing.name}」入库 ${quantity} 件（库存 ${existing.stock} → ${afterStock}）`,
+      detail: {
+        quantity,
+        beforeStock: existing.stock,
+        afterStock
+      }
+    })
+
+    return ok(reply, findById(id), `已入库 ${quantity} 件`)
   })
 
   app.delete('/api/inventory/:id', { preHandler: requirePermission('inventory:edit') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
-    const existing = findById(id, request.user.sub)
+    const existing = findById(id)
     if (!existing) throw notFound('商品不存在或已被删除')
-    // 库存列表里的删除只移除当前账号这份库存；共享的周边档案保留在「周边管理」
-    db.delete(inventoryStocks)
-      .where(
-        and(eq(inventoryStocks.inventoryItemId, id), eq(inventoryStocks.userId, request.user.sub))
-      )
-      .run()
-    return ok(reply, null, '已从当前账号库存移除')
+    // 库存列表里的删除把商品移出全店可出售库存；共享的周边档案和个人收藏不受影响
+    db.delete(inventorySaleStocks).where(eq(inventorySaleStocks.inventoryItemId, id)).run()
+    writeOperationLog(request, {
+      module: 'inventory',
+      action: 'remove',
+      targetType: 'inventory_item',
+      targetId: id,
+      targetName: existing.name,
+      summary: `将商品「${existing.name}」移出可出售库存（原库存 ${existing.stock} 件）`,
+      detail: { stock: existing.stock }
+    })
+    return ok(reply, null, '已从可出售库存移除')
   })
 
-  /** 只有周边管理里的删除才会删掉全账号共享的档案（连同所有账号的库存记录） */
+  /** 只有周边管理里的删除才会删掉全账号共享的档案（连同可出售库存、个人收藏与销售记录） */
   app.delete('/api/merch/:id', { preHandler: requirePermission('merch:delete') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
-    const existing = findById(id, request.user.sub)
+    const existing = findById(id)
     if (!existing) throw notFound('周边档案不存在或已被删除')
-    db.delete(inventoryStocks).where(eq(inventoryStocks.inventoryItemId, id)).run()
+    db.delete(inventorySaleStocks).where(eq(inventorySaleStocks.inventoryItemId, id)).run()
+    db.delete(personalCollectionStocks).where(eq(personalCollectionStocks.inventoryItemId, id)).run()
     db.delete(inventoryItems).where(eq(inventoryItems.id, id)).run()
     removeUploadIfUnreferenced(existing.imageUrl)
+    writeOperationLog(request, {
+      module: 'merch',
+      action: 'delete',
+      targetType: 'inventory_item',
+      targetId: id,
+      targetName: existing.name,
+      summary: `删除周边档案「${existing.name}」`,
+      detail: {
+        sku: existing.sku,
+        ip: existing.ip,
+        category: existing.category,
+        role: existing.role
+      }
+    })
     return ok(reply, null, '周边档案已删除')
   })
 
