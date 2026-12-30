@@ -1,6 +1,19 @@
 import jwt from '@fastify/jwt'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { eq } from 'drizzle-orm'
 import { env } from '../env.js'
+import { db } from '../db/index.js'
+import { roles, users } from '../db/schema.js'
+import {
+  BUTTON_PERMISSIONS,
+  BUILTIN_ROLE_DEFAULTS,
+  isButtonPermission,
+  parsePermissionsJson,
+  type ButtonPermission
+} from '../lib/permissions.js'
+
+export { BUTTON_PERMISSIONS, isButtonPermission }
+export type { ButtonPermission }
 
 export interface AuthTokenPayload {
   /** users.id */
@@ -46,23 +59,28 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
   }
 }
 
-export const BUTTON_PERMISSIONS = [
-  'merch:add',
-  'merch:edit',
-  'merch:delete',
-  'master-data:add',
-  'master-data:edit',
-  'master-data:delete'
-] as const
-
-export type ButtonPermission = (typeof BUTTON_PERMISSIONS)[number]
-
-/** 管理员 / 超级管理员拥有周边与资料管理的编辑删除权限，普通账号只读 */
-export function getPermissionsForRole(role: string): ButtonPermission[] {
-  return role === 'R_SUPER' || role === 'R_ADMIN' ? [...BUTTON_PERMISSIONS] : []
+export function getRoleRow(code: string) {
+  return db.select().from(roles).where(eq(roles.code, code)).get()
 }
 
-/** 路由 preHandler：验证登录，并检查对应的按钮级权限 */
+/** 读取角色当前配置的权限；超级管理员固定拥有全部权限 */
+export function getPermissionsForRole(roleCode: string): ButtonPermission[] {
+  if (roleCode === 'R_SUPER') return [...BUTTON_PERMISSIONS]
+  const roleRow = getRoleRow(roleCode)
+  if (roleRow) return parsePermissionsJson(roleRow.permissions)
+  return [...(BUILTIN_ROLE_DEFAULTS[roleCode] ?? [])]
+}
+
+/** 账号最终生效的权限 = 所属角色当前配置的权限 */
+export function getPermissionsForUser(user: { role: string }): ButtonPermission[] {
+  return getPermissionsForRole(user.role)
+}
+
+export function getRoleName(roleCode: string): string {
+  return getRoleRow(roleCode)?.name ?? roleCode
+}
+
+/** 路由 preHandler：校验登录，并检查当前账号所属角色是否具备按钮权限 */
 export function requirePermission(permission: ButtonPermission) {
   return async function permissionGuard(request: FastifyRequest, reply: FastifyReply) {
     try {
@@ -70,8 +88,32 @@ export function requirePermission(permission: ButtonPermission) {
     } catch {
       return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
     }
-    if (!getPermissionsForRole(request.user.role).includes(permission)) {
+    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
+    if (!userRow) {
+      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
+    }
+    if (!getPermissionsForUser(userRow).includes(permission)) {
       return reply.code(403).send({ code: 403, msg: '当前账号没有执行此操作的权限', data: null })
     }
+  }
+}
+
+/** 路由 preHandler：仅管理员 / 超级管理员可访问用户与角色管理接口 */
+export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
+  try {
+    await request.jwtVerify()
+  } catch {
+    return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+  }
+  const userRow = db
+    .select({ role: users.role })
+    .from(users)
+    .where(eq(users.id, request.user.sub))
+    .get()
+  if (!userRow) {
+    return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
+  }
+  if (userRow.role !== 'R_SUPER' && userRow.role !== 'R_ADMIN') {
+    return reply.code(403).send({ code: 403, msg: '只有管理员可以管理用户与角色', data: null })
   }
 }

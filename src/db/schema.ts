@@ -11,6 +11,19 @@ export const users = sqliteTable('users', {
   createdAt: text('created_at').notNull()
 })
 
+/** 角色：账号所属角色，权限按角色统一配置 */
+export const roles = sqliteTable('roles', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  /** JSON 数组，元素为按钮权限标识 */
+  permissions: text('permissions').notNull().default('[]'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isBuiltin: integer('is_builtin').notNull().default(0),
+  createdAt: text('created_at').notNull()
+})
+
 /** IP / 作品字典：鸣潮、明日方舟 ... */
 export const ips = sqliteTable('ips', {
   id: integer('id').primaryKey({ autoIncrement: true }),

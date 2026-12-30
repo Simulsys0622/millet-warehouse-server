@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { env } from '../env.js'
 import { seedInventory } from './seed-inventory.js'
 import { seedCharacters } from './seed-characters.js'
+import { BUTTON_PERMISSIONS } from '../lib/permissions.js'
 
 fs.mkdirSync(path.dirname(env.databasePath), { recursive: true })
 
@@ -73,6 +74,18 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'R_USER',
   avatar_url TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);`
+
+const createRolesTableSql = `
+CREATE TABLE IF NOT EXISTS roles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  permissions TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_builtin INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );`
 
@@ -300,6 +313,8 @@ function ensureUsersAvatarColumn() {
     sqlite.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''")
   }
 }
+
+
 
 function ensureSalesUnitCostColumn() {
   const columns = getTableColumns('sales')
@@ -556,6 +571,40 @@ function seedUsers() {
   run()
 }
 
+/** 内置角色：已存在的不覆盖后台修改过的权限配置 */
+function seedDefaultRoles() {
+  const insert = sqlite.prepare(
+    'INSERT OR IGNORE INTO roles (code, name, description, permissions, sort_order, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+  )
+  const now = new Date().toISOString()
+  const defaults = [
+    {
+      code: 'R_SUPER',
+      name: '超级管理员',
+      description: '系统最高权限，固定拥有全部权限',
+      permissions: [...BUTTON_PERMISSIONS],
+      sortOrder: 1
+    },
+    {
+      code: 'R_ADMIN',
+      name: '管理员',
+      description: '负责周边、库存、资料与账号权限管理',
+      permissions: [...BUTTON_PERMISSIONS],
+      sortOrder: 2
+    },
+    {
+      code: 'R_USER',
+      name: '普通用户',
+      description: '只读账号，可查看库存和售出记录',
+      permissions: [],
+      sortOrder: 3
+    }
+  ]
+  for (const role of defaults) {
+    insert.run(role.code, role.name, role.description, JSON.stringify(role.permissions), role.sortOrder, now)
+  }
+}
+
 /** 旧库存没有所有者时，归到管理员账号（没有管理员则归第一个账号） */
 function getDefaultOwnerUserId(): number {
   const row = sqlite
@@ -607,10 +656,12 @@ export function initDatabase() {
     sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inventory_items'").get() !==
     undefined
   sqlite.exec(createUsersTableSql)
+  sqlite.exec(createRolesTableSql)
   migrateUsersRemoveEmail()
   ensureUsersAvatarColumn()
   // 库存需要按用户归属，先保证默认管理员账号已存在，迁移旧库存时才能补 user_id
   seedUsers()
+  seedDefaultRoles()
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)

@@ -13,6 +13,8 @@ import { masterDataRoutes } from './routes/master-data.js'
 import { profileRoutes } from './routes/profile.js'
 import { salesRoutes } from './routes/sales.js'
 import { uploadRoutes } from './routes/uploads.js'
+import { userRoutes } from './routes/users.js'
+import { roleRoutes } from './routes/roles.js'
 import { AppError } from './lib/http.js'
 import { cleanupOrphanedUploads } from './lib/uploads.js'
 
@@ -79,6 +81,8 @@ export async function buildApp() {
   await app.register(inventoryRoutes)
   await app.register(masterDataRoutes)
   await app.register(profileRoutes)
+  await app.register(userRoutes)
+  await app.register(roleRoutes)
   await app.register(salesRoutes)
   await app.register(uploadRoutes)
 

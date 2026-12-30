@@ -1,0 +1,159 @@
+import type { FastifyInstance } from 'fastify'
+import { asc, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { db } from '../db/index.js'
+import { roles, users } from '../db/schema.js'
+import { badRequest, conflict, notFound, ok } from '../lib/http.js'
+import {
+  BUTTON_PERMISSIONS,
+  isButtonPermission,
+  normalizePermissions,
+  parsePermissionsJson
+} from '../lib/permissions.js'
+import { requireAdmin } from '../plugins/auth.js'
+
+const paramsSchema = z.object({
+  id: z.coerce.number().int().positive('角色 ID 不正确')
+})
+
+const roleNameSchema = z.string().trim().min(2, '角色名称至少 2 个字符').max(20, '角色名称最多 20 个字符')
+const roleDescSchema = z.string().trim().max(100, '角色描述最多 100 个字符')
+
+const createRoleSchema = z.object({
+  name: roleNameSchema,
+  code: z.string().trim().max(30, '角色编码最多 30 个字符').optional(),
+  description: roleDescSchema.optional(),
+  permissions: z.array(z.string()).optional()
+})
+
+const updateRoleSchema = z.object({
+  name: roleNameSchema.optional(),
+  description: roleDescSchema.optional(),
+  permissions: z.array(z.string()).optional()
+})
+
+type RoleRow = typeof roles.$inferSelect
+
+function normalizeInputPermissions(input: string[] | undefined) {
+  if (input === undefined) return undefined
+  const invalid = input.filter((item) => !isButtonPermission(item))
+  if (invalid.length > 0) throw badRequest(`未知权限：${[...new Set(invalid)].join('、')}`)
+  return normalizePermissions(input)
+}
+
+function countUsers(roleCode: string) {
+  const row = db
+    .select({ count: sql<number>`count(*)` })
+    .from(users)
+    .where(eq(users.role, roleCode))
+    .get()
+  return Number(row?.count ?? 0)
+}
+
+function serializeRole(row: RoleRow) {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    description: row.description,
+    permissions: row.code === 'R_SUPER' ? [...BUTTON_PERMISSIONS] : parsePermissionsJson(row.permissions),
+    userCount: countUsers(row.code),
+    builtin: row.isBuiltin === 1,
+    isSuper: row.code === 'R_SUPER',
+    createdAt: row.createdAt
+  }
+}
+
+function generateRoleCode() {
+  for (let i = 0; i < 20; i++) {
+    const code = `R_CUSTOM_${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+    const exists = db.select({ id: roles.id }).from(roles).where(eq(roles.code, code)).get()
+    if (!exists) return code
+  }
+  throw badRequest('生成角色编码失败，请重试')
+}
+
+export async function roleRoutes(app: FastifyInstance) {
+  /** 角色列表：每个角色及其权限、关联账号数量 */
+  app.get('/api/roles', { preHandler: requireAdmin }, async (_request, reply) => {
+    const rows = db.select().from(roles).orderBy(asc(roles.sortOrder), asc(roles.id)).all()
+    return ok(reply, {
+      permissions: [...BUTTON_PERMISSIONS],
+      roles: rows.map(serializeRole)
+    })
+  })
+
+  /** 新增自定义角色 */
+  app.post('/api/roles', { preHandler: requireAdmin }, async (request, reply) => {
+    const input = createRoleSchema.parse(request.body)
+    let code = input.code?.trim() || ''
+    if (code) {
+      if (!/^[A-Za-z][A-Za-z0-9_]{1,29}$/.test(code)) {
+        throw badRequest('角色编码需以字母开头，只含字母、数字和下划线，长度 2-30')
+      }
+      code = code.toUpperCase()
+      const duplicate = db.select({ id: roles.id }).from(roles).where(eq(roles.code, code)).get()
+      if (duplicate) throw conflict('该角色编码已存在')
+    } else {
+      code = generateRoleCode()
+    }
+
+    const permissions = normalizeInputPermissions(input.permissions) ?? []
+    const maxSort = db
+      .select({ value: sql<number>`coalesce(max(${roles.sortOrder}), 0)` })
+      .from(roles)
+      .get()
+    const inserted = db
+      .insert(roles)
+      .values({
+        code,
+        name: input.name,
+        description: input.description ?? '',
+        permissions: JSON.stringify(permissions),
+        sortOrder: Number(maxSort?.value ?? 0) + 1,
+        isBuiltin: 0,
+        createdAt: new Date().toISOString()
+      })
+      .returning()
+      .get()
+    return ok(reply, serializeRole(inserted), '角色已新增')
+  })
+
+  /** 编辑角色名称 / 描述 / 权限 */
+  app.put('/api/roles/:id', { preHandler: requireAdmin }, async (request, reply) => {
+    const { id } = paramsSchema.parse(request.params)
+    const input = updateRoleSchema.parse(request.body)
+    const target = db.select().from(roles).where(eq(roles.id, id)).get()
+    if (!target) throw notFound('角色不存在')
+
+    const nextPermissions = normalizeInputPermissions(input.permissions)
+    if (target.code === 'R_SUPER' && nextPermissions !== undefined) {
+      if (nextPermissions.length !== BUTTON_PERMISSIONS.length) {
+        throw badRequest('超级管理员固定拥有全部权限，不能取消权限')
+      }
+    }
+
+    const patch: Partial<Pick<RoleRow, 'name' | 'description' | 'permissions'>> = {}
+    if (input.name !== undefined) patch.name = input.name
+    if (input.description !== undefined) patch.description = input.description
+    if (nextPermissions !== undefined) patch.permissions = JSON.stringify(nextPermissions)
+    if (Object.keys(patch).length === 0) throw badRequest('没有需要更新的内容')
+
+    db.update(roles).set(patch).where(eq(roles.id, id)).run()
+    const updated = db.select().from(roles).where(eq(roles.id, id)).get()
+    if (!updated) throw notFound('角色不存在')
+    return ok(reply, serializeRole(updated), '角色已更新')
+  })
+
+  /** 删除自定义角色（内置角色或仍有账号使用时不能删除） */
+  app.delete('/api/roles/:id', { preHandler: requireAdmin }, async (request, reply) => {
+    const { id } = paramsSchema.parse(request.params)
+    const target = db.select().from(roles).where(eq(roles.id, id)).get()
+    if (!target) throw notFound('角色不存在')
+    if (target.isBuiltin === 1) throw badRequest('内置角色不能删除')
+    const count = countUsers(target.code)
+    if (count > 0) throw badRequest(`该角色下还有 ${count} 个账号，请先调整账号角色`)
+    db.delete(roles).where(eq(roles.id, id)).run()
+    return ok(reply, null, '角色已删除')
+  })
+}

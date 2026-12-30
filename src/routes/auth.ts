@@ -5,7 +5,7 @@ import { eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { users } from '../db/schema.js'
 import { conflict, ok } from '../lib/http.js'
-import { getPermissionsForRole, requireAuth } from '../plugins/auth.js'
+import { getPermissionsForUser, getRoleName, requireAuth } from '../plugins/auth.js'
 
 const loginSchema = z.object({
   userName: z.string().trim().min(1, '请输入账号'),
@@ -92,7 +92,8 @@ export async function authRoutes(app: FastifyInstance) {
       userName: userRow.displayName,
       username: userRow.username,
       roles: [userRow.role],
-      buttons: getPermissionsForRole(userRow.role),
+      roleName: getRoleName(userRow.role),
+      buttons: getPermissionsForUser(userRow),
       avatar: userRow.avatarUrl || '',
       createdAt: userRow.createdAt
     })
