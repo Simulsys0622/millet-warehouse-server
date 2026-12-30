@@ -71,9 +71,10 @@ export function migrateInventoryButtonPermissions(raw: string | null | undefined
 export const MENU_PERMISSIONS = [
   'menu:workbench',
   'menu:inventory',
+  'menu:collection',
   'menu:merch',
-  'menu:sales',
   'menu:master-data',
+  'menu:sales',
   'menu:users',
   'menu:roles',
   'menu:logs'
@@ -103,9 +104,10 @@ export function parseMenusJson(raw: string | null | undefined): MenuPermission[]
 const BUSINESS_MENUS: MenuPermission[] = [
   'menu:workbench',
   'menu:inventory',
+  'menu:collection',
   'menu:merch',
-  'menu:sales',
-  'menu:master-data'
+  'menu:master-data',
+  'menu:sales'
 ]
 
 /** 内置角色默认菜单权限 */

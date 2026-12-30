@@ -11,6 +11,7 @@ import {
   BUILTIN_ROLE_DEFAULT_MENUS,
   migrateInventoryButtonPermissions,
   migrateLegacyPermissions,
+  normalizeMenus,
   normalizePermissions
 } from '../lib/permissions.js'
 
@@ -686,6 +687,35 @@ function migrateInventoryButtonPermissionsOnce() {
 }
 
 /**
+ * 一次性迁移：「我的库存」独立成菜单权限后，原来拥有「库存管理」菜单的角色
+ * 自动补上「我的库存」菜单，保持升级前的可见范围不变。
+ */
+function migrateCollectionMenuOnce() {
+  const version = Number(sqlite.pragma('user_version', { simple: true }))
+  if (version >= 2) return
+  const rows = sqlite
+    .prepare('SELECT id, menus FROM roles')
+    .all() as Array<{ id: number; menus: string | null }>
+  const update = sqlite.prepare('UPDATE roles SET menus = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      if (!row.menus) continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(row.menus)
+      } catch {
+        continue
+      }
+      if (!Array.isArray(parsed)) continue
+      const menus = parsed.map(String)
+      if (!menus.includes('menu:inventory') || menus.includes('menu:collection')) continue
+      update.run(JSON.stringify(normalizeMenus([...menus, 'menu:collection'])), row.id)
+    }
+  })()
+  sqlite.pragma('user_version = 2')
+}
+
+/**
  * 一次性迁移：首次创建操作日志表时，为已有的内置管理员角色补上「操作日志」菜单，
  * 之后管理员在角色管理里自行调整不会被再次覆盖。
  */
@@ -861,6 +891,7 @@ export function initDatabase() {
   migrateLegacyRoleMenus()
   migrateLegacyRolePermissions()
   migrateInventoryButtonPermissionsOnce()
+  migrateCollectionMenuOnce()
   grantLogsMenuOnce(hadLogsTable)
   sqlite.exec(createOperationLogsTableSql)
   sqlite.exec(createIpsTableSql)

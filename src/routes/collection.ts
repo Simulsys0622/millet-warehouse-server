@@ -16,7 +16,7 @@ import { writeOperationLog } from '../lib/audit.js'
 import { getCollectionOrderBy } from '../lib/sorting.js'
 import { requireMenu } from '../plugins/auth.js'
 
-const requireInventoryMenu = requireMenu('menu:inventory')
+const requireCollectionMenu = requireMenu('menu:collection')
 
 const itemIdSchema = z.object({
   id: z
@@ -153,7 +153,7 @@ function buildCollectionConditions(
 
 export async function collectionRoutes(app: FastifyInstance) {
   /** 当前账号的个人收藏列表：每个账号只看自己的收藏 */
-  app.get('/api/collection', { preHandler: requireInventoryMenu }, async (request, reply) => {
+  app.get('/api/collection', { preHandler: requireCollectionMenu }, async (request, reply) => {
     const query = collectionQuerySchema.parse(request.query)
     const userId = request.user.sub
     const conditions = buildCollectionConditions(userId, query)
@@ -193,7 +193,7 @@ export async function collectionRoutes(app: FastifyInstance) {
   })
 
   /** 加入收藏：同一商品已存在时累加数量 */
-  app.post('/api/collection', { preHandler: requireInventoryMenu }, async (request, reply) => {
+  app.post('/api/collection', { preHandler: requireCollectionMenu }, async (request, reply) => {
     const input = addCollectionSchema.parse(request.body)
     const userId = request.user.sub
     const archive = db
@@ -254,7 +254,7 @@ export async function collectionRoutes(app: FastifyInstance) {
   })
 
   /** 编辑收藏数量与备注 */
-  app.put('/api/collection/:id', { preHandler: requireInventoryMenu }, async (request, reply) => {
+  app.put('/api/collection/:id', { preHandler: requireCollectionMenu }, async (request, reply) => {
     const { id } = itemIdSchema.parse(request.params)
     const input = updateCollectionSchema.parse(request.body)
     const userId = request.user.sub
@@ -296,7 +296,7 @@ export async function collectionRoutes(app: FastifyInstance) {
   })
 
   /** 从个人收藏中移除（不影响公共商品档案与可出售库存） */
-  app.delete('/api/collection/:id', { preHandler: requireInventoryMenu }, async (request, reply) => {
+  app.delete('/api/collection/:id', { preHandler: requireCollectionMenu }, async (request, reply) => {
     const { id } = itemIdSchema.parse(request.params)
     const userId = request.user.sub
     const existing = findCollectionItem(id, userId)
