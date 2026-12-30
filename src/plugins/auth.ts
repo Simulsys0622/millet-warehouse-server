@@ -7,13 +7,17 @@ import { roles, users } from '../db/schema.js'
 import {
   BUTTON_PERMISSIONS,
   BUILTIN_ROLE_DEFAULTS,
+  BUILTIN_ROLE_DEFAULT_MENUS,
+  MENU_PERMISSIONS,
   isButtonPermission,
+  parseMenusJson,
   parsePermissionsJson,
-  type ButtonPermission
+  type ButtonPermission,
+  type MenuPermission
 } from '../lib/permissions.js'
 
-export { BUTTON_PERMISSIONS, isButtonPermission }
-export type { ButtonPermission }
+export { BUTTON_PERMISSIONS, MENU_PERMISSIONS, isButtonPermission }
+export type { ButtonPermission, MenuPermission }
 
 export interface AuthTokenPayload {
   /** users.id */
@@ -71,9 +75,24 @@ export function getPermissionsForRole(roleCode: string): ButtonPermission[] {
   return [...(BUILTIN_ROLE_DEFAULTS[roleCode] ?? [])]
 }
 
-/** 账号最终生效的权限 = 所属角色当前配置的权限 */
+/** 账号最终生效的操作权限 = 所属角色当前配置的权限 */
 export function getPermissionsForUser(user: { role: string }): ButtonPermission[] {
   return getPermissionsForRole(user.role)
+}
+
+/** 读取角色当前配置的菜单栏权限；超级管理员固定拥有全部菜单 */
+export function getMenusForRole(roleCode: string): MenuPermission[] {
+  if (roleCode === 'R_SUPER') return [...MENU_PERMISSIONS]
+  const roleRow = getRoleRow(roleCode)
+  if (roleRow) {
+    if (roleRow.menus != null) return parseMenusJson(roleRow.menus)
+    return [...(BUILTIN_ROLE_DEFAULT_MENUS[roleCode] ?? [])]
+  }
+  return [...(BUILTIN_ROLE_DEFAULT_MENUS[roleCode] ?? [])]
+}
+
+export function getMenusForUser(user: { role: string }): MenuPermission[] {
+  return getMenusForRole(user.role)
 }
 
 export function getRoleName(roleCode: string): string {
@@ -98,22 +117,39 @@ export function requirePermission(permission: ButtonPermission) {
   }
 }
 
-/** 路由 preHandler：仅管理员 / 超级管理员可访问用户与角色管理接口 */
-export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
-  try {
-    await request.jwtVerify()
-  } catch {
-    return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+/** 路由 preHandler：满足任意一个操作权限即可 */
+export function requireAnyPermission(permissions: ButtonPermission[]) {
+  return async function anyPermissionGuard(request: FastifyRequest, reply: FastifyReply) {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    }
+    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
+    if (!userRow) {
+      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
+    }
+    const effective = getPermissionsForUser(userRow)
+    if (!permissions.some((permission) => effective.includes(permission))) {
+      return reply.code(403).send({ code: 403, msg: '当前账号没有执行此操作的权限', data: null })
+    }
   }
-  const userRow = db
-    .select({ role: users.role })
-    .from(users)
-    .where(eq(users.id, request.user.sub))
-    .get()
-  if (!userRow) {
-    return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
-  }
-  if (userRow.role !== 'R_SUPER' && userRow.role !== 'R_ADMIN') {
-    return reply.code(403).send({ code: 403, msg: '只有管理员可以管理用户与角色', data: null })
+}
+
+/** 路由 preHandler：校验登录，并检查当前账号所属角色是否具备菜单栏权限 */
+export function requireMenu(menu: MenuPermission) {
+  return async function menuGuard(request: FastifyRequest, reply: FastifyReply) {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ code: 401, msg: '登录已过期，请重新登录', data: null })
+    }
+    const userRow = db.select().from(users).where(eq(users.id, request.user.sub)).get()
+    if (!userRow) {
+      return reply.code(401).send({ code: 401, msg: '用户不存在，请重新登录', data: null })
+    }
+    if (!getMenusForUser(userRow).includes(menu)) {
+      return reply.code(403).send({ code: 403, msg: '当前账号没有访问此页面的权限', data: null })
+    }
   }
 }

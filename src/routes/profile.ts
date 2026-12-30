@@ -10,7 +10,12 @@ import { db } from '../db/index.js'
 import { users } from '../db/schema.js'
 import { env } from '../env.js'
 import { AppError, badRequest, notFound, ok } from '../lib/http.js'
-import { getPermissionsForUser, getRoleName, requireAuth } from '../plugins/auth.js'
+import {
+  getMenusForUser,
+  getPermissionsForUser,
+  getRoleName,
+  requireAuth
+} from '../plugins/auth.js'
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -74,6 +79,7 @@ function toUserInfo(userRow: typeof users.$inferSelect) {
     roles: [userRow.role],
     roleName: getRoleName(userRow.role),
     buttons: getPermissionsForUser(userRow),
+    menus: getMenusForUser(userRow),
     avatar: userRow.avatarUrl || '',
     createdAt: userRow.createdAt
   }

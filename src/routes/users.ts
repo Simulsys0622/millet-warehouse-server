@@ -5,7 +5,9 @@ import { z } from 'zod'
 import { db } from '../db/index.js'
 import { roles, users } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
-import { getPermissionsForUser, getRoleName, requireAdmin } from '../plugins/auth.js'
+import { getPermissionsForUser, getRoleName, requireMenu } from '../plugins/auth.js'
+
+const requireUserMenu = requireMenu('menu:users')
 
 const paramsSchema = z.object({
   id: z.coerce.number().int().positive('账号 ID 不正确')
@@ -65,7 +67,7 @@ function countOtherAdmins(excludeId: number) {
 
 export async function userRoutes(app: FastifyInstance) {
   /** 用户管理列表 + 可选角色列表 */
-  app.get('/api/users', { preHandler: requireAdmin }, async (request, reply) => {
+  app.get('/api/users', { preHandler: requireUserMenu }, async (request, reply) => {
     const userRows = db.select().from(users).orderBy(asc(users.id)).all()
     const roleRows = db
       .select({ code: roles.code, name: roles.name })
@@ -79,7 +81,7 @@ export async function userRoutes(app: FastifyInstance) {
   })
 
   /** 新增账号 */
-  app.post('/api/users', { preHandler: requireAdmin }, async (request, reply) => {
+  app.post('/api/users', { preHandler: requireUserMenu }, async (request, reply) => {
     const input = createUserSchema.parse(request.body)
     const roleCode = ensureRoleExists(input.role)
     const existing = db
@@ -104,7 +106,7 @@ export async function userRoutes(app: FastifyInstance) {
   })
 
   /** 编辑账号：显示名称 / 所属角色 / 重置密码 */
-  app.put('/api/users/:id', { preHandler: requireAdmin }, async (request, reply) => {
+  app.put('/api/users/:id', { preHandler: requireUserMenu }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params)
     const input = updateUserSchema.parse(request.body)
     const target = db.select().from(users).where(eq(users.id, id)).get()
@@ -132,7 +134,7 @@ export async function userRoutes(app: FastifyInstance) {
   })
 
   /** 删除账号：不能删除自己或最后一个管理员 */
-  app.delete('/api/users/:id', { preHandler: requireAdmin }, async (request, reply) => {
+  app.delete('/api/users/:id', { preHandler: requireUserMenu }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params)
     const target = db.select().from(users).where(eq(users.id, id)).get()
     if (!target) throw notFound('账号不存在')

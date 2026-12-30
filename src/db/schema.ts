@@ -19,6 +19,8 @@ export const roles = sqliteTable('roles', {
   description: text('description').notNull().default(''),
   /** JSON 数组，元素为按钮权限标识 */
   permissions: text('permissions').notNull().default('[]'),
+  /** JSON 数组，元素为菜单栏权限标识；NULL 表示旧数据待迁移 */
+  menus: text('menus'),
   sortOrder: integer('sort_order').notNull().default(0),
   isBuiltin: integer('is_builtin').notNull().default(0),
   createdAt: text('created_at').notNull()

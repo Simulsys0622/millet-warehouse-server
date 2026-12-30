@@ -18,7 +18,7 @@ import {
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { removeUploadIfUnreferenced } from '../lib/uploads.js'
-import { requireAuth, requirePermission } from '../plugins/auth.js'
+import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
 const inventoryInputSchema = z.object({
@@ -601,7 +601,10 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, findById(inserted.id, request.user.sub), '商品已新增')
   })
 
-  app.put('/api/inventory/:id', { preHandler: requirePermission('merch:edit') }, async (request, reply) => {
+  app.put(
+    '/api/inventory/:id',
+    { preHandler: requireAnyPermission(['inventory:edit', 'merch:edit']) },
+    async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const input = inventoryInputSchema.parse(request.body)
     const existing = findById(id, request.user.sub)
@@ -650,7 +653,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
   })
 
   /** 快捷入库：只接收数量，直接累加到现有库存 */
-  app.post('/api/inventory/:id/stock-in', { preHandler: requireAuth }, async (request, reply) => {
+  app.post('/api/inventory/:id/stock-in', { preHandler: requirePermission('inventory:edit') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const { quantity } = stockInSchema.parse(request.body)
     const existing = findById(id, request.user.sub)
@@ -666,7 +669,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, findById(id, request.user.sub), `已入库 ${quantity} 件`)
   })
 
-  app.delete('/api/inventory/:id', { preHandler: requireAuth }, async (request, reply) => {
+  app.delete('/api/inventory/:id', { preHandler: requirePermission('inventory:edit') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)
     const existing = findById(id, request.user.sub)
     if (!existing) throw notFound('商品不存在或已被删除')

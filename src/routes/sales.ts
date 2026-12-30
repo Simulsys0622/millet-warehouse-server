@@ -346,7 +346,7 @@ export async function salesRoutes(app: FastifyInstance) {
   })
 
   /** 记录一笔售出：校验当前账号库存并自动扣减 */
-  app.post('/api/sales', { preHandler: requirePermission('merch:edit') }, async (request, reply) => {
+  app.post('/api/sales', { preHandler: requirePermission('sales:edit') }, async (request, reply) => {
     const input = createSaleSchema.parse(request.body)
     const userId = request.user.sub
     const now = nowIso()
@@ -414,7 +414,7 @@ export async function salesRoutes(app: FastifyInstance) {
   /** 撤销售出：删除记录并恢复当前账号库存 */
   app.delete(
     '/api/sales/:id',
-    { preHandler: requirePermission('merch:edit') },
+    { preHandler: requirePermission('sales:edit') },
     async (request, reply) => {
       const { id } = idParamsSchema.parse(request.params)
       const userId = request.user.sub

@@ -6,7 +6,12 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { env } from '../env.js'
 import { seedInventory } from './seed-inventory.js'
 import { seedCharacters } from './seed-characters.js'
-import { BUTTON_PERMISSIONS } from '../lib/permissions.js'
+import {
+  BUTTON_PERMISSIONS,
+  BUILTIN_ROLE_DEFAULT_MENUS,
+  migrateLegacyPermissions,
+  normalizePermissions
+} from '../lib/permissions.js'
 
 fs.mkdirSync(path.dirname(env.databasePath), { recursive: true })
 
@@ -84,6 +89,7 @@ CREATE TABLE IF NOT EXISTS roles (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   permissions TEXT NOT NULL DEFAULT '[]',
+  menus TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_builtin INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -571,10 +577,58 @@ function seedUsers() {
   run()
 }
 
+/** 旧库 roles 表可能没有 menus 列，自动补列（NULL 表示旧数据，稍后迁移默认菜单权限） */
+function ensureRolesMenusColumn() {
+  const columns = getTableColumns('roles')
+  if (!columns.some((column) => column.name === 'menus')) {
+    sqlite.exec('ALTER TABLE roles ADD COLUMN menus TEXT')
+  }
+}
+
+/** 给上线前已存在的角色补充默认菜单权限；之后角色管理里保存的空菜单不会被再次覆盖 */
+function migrateLegacyRoleMenus() {
+  const rows = sqlite
+    .prepare('SELECT id, code FROM roles WHERE menus IS NULL')
+    .all() as Array<{ id: number; code: string }>
+  if (rows.length === 0) return
+  const update = sqlite.prepare('UPDATE roles SET menus = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      const menus =
+        BUILTIN_ROLE_DEFAULT_MENUS[row.code] ?? BUILTIN_ROLE_DEFAULT_MENUS.R_USER
+      update.run(JSON.stringify(menus), row.id)
+    }
+  })()
+}
+
+/** 旧版角色权限只有 6 项：有 merch:edit 的角色补上拆分出来的 inventory:edit / sales:edit */
+function migrateLegacyRolePermissions() {
+  const rows = sqlite
+    .prepare('SELECT id, permissions FROM roles')
+    .all() as Array<{ id: number; permissions: string }>
+  const update = sqlite.prepare('UPDATE roles SET permissions = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    for (const row of rows) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(row.permissions)
+      } catch {
+        continue
+      }
+      if (!Array.isArray(parsed)) continue
+      const before = JSON.stringify(normalizePermissions(parsed))
+      const migrated = migrateLegacyPermissions(row.permissions)
+      if (before !== JSON.stringify(migrated)) {
+        update.run(JSON.stringify(migrated), row.id)
+      }
+    }
+  })()
+}
+
 /** 内置角色：已存在的不覆盖后台修改过的权限配置 */
 function seedDefaultRoles() {
   const insert = sqlite.prepare(
-    'INSERT OR IGNORE INTO roles (code, name, description, permissions, sort_order, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
+    'INSERT OR IGNORE INTO roles (code, name, description, permissions, menus, sort_order, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
   )
   const now = new Date().toISOString()
   const defaults = [
@@ -583,6 +637,7 @@ function seedDefaultRoles() {
       name: '超级管理员',
       description: '系统最高权限，固定拥有全部权限',
       permissions: [...BUTTON_PERMISSIONS],
+      menus: [...BUILTIN_ROLE_DEFAULT_MENUS.R_SUPER],
       sortOrder: 1
     },
     {
@@ -590,6 +645,7 @@ function seedDefaultRoles() {
       name: '管理员',
       description: '负责周边、库存、资料与账号权限管理',
       permissions: [...BUTTON_PERMISSIONS],
+      menus: [...BUILTIN_ROLE_DEFAULT_MENUS.R_ADMIN],
       sortOrder: 2
     },
     {
@@ -597,11 +653,20 @@ function seedDefaultRoles() {
       name: '普通用户',
       description: '只读账号，可查看库存和售出记录',
       permissions: [],
+      menus: [...BUILTIN_ROLE_DEFAULT_MENUS.R_USER],
       sortOrder: 3
     }
   ]
   for (const role of defaults) {
-    insert.run(role.code, role.name, role.description, JSON.stringify(role.permissions), role.sortOrder, now)
+    insert.run(
+      role.code,
+      role.name,
+      role.description,
+      JSON.stringify(role.permissions),
+      JSON.stringify(role.menus),
+      role.sortOrder,
+      now
+    )
   }
 }
 
@@ -657,11 +722,14 @@ export function initDatabase() {
     undefined
   sqlite.exec(createUsersTableSql)
   sqlite.exec(createRolesTableSql)
+  ensureRolesMenusColumn()
   migrateUsersRemoveEmail()
   ensureUsersAvatarColumn()
   // 库存需要按用户归属，先保证默认管理员账号已存在，迁移旧库存时才能补 user_id
   seedUsers()
   seedDefaultRoles()
+  migrateLegacyRoleMenus()
+  migrateLegacyRolePermissions()
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
