@@ -461,6 +461,14 @@ test('批量添加收藏：多选商品统一数量和备注，已存在时累�
     404
   )
 
+  // 已有收藏数量映射
+  const quantities = await api('GET', '/api/collection/quantities', { token: staffBToken })
+  assert.equal(quantities.status, 200)
+  const qtyA = quantities.body.data.find((row: any) => row.inventoryItemId === itemA.id)
+  const qtyB = quantities.body.data.find((row: any) => row.inventoryItemId === itemB.id)
+  assert.equal(qtyA.quantity, 5)
+  assert.equal(qtyB.quantity, 2)
+
   // 个人库存货值统计按品类汇总
   const stats = await api('GET', '/api/collection/value-stats', { token: staffBToken })
   assert.equal(stats.status, 200)

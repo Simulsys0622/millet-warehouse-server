@@ -268,7 +268,24 @@ export async function collectionRoutes(app: FastifyInstance) {
     })
   })
 
-  /** 当前账号个人库存的货值统计：按筛选后的系列 / 角色汇总 */
+  /** 当前账号个人库存数量映射：供添加收藏时显示已有库存 */
+  app.get(
+    '/api/collection/quantities',
+    { preHandler: requireCollectionMenu },
+    async (request, reply) => {
+      const rows = db
+        .select({
+          inventoryItemId: personalCollectionStocks.inventoryItemId,
+          quantity: personalCollectionStocks.quantity
+        })
+        .from(personalCollectionStocks)
+        .where(eq(personalCollectionStocks.userId, request.user.sub))
+        .all()
+      return ok(reply, rows)
+    }
+  )
+
+  /** 当前账号个人库存的货值统计：按筛选后的品类 / 系列 / 角色汇总 */
   app.get(
     '/api/collection/value-stats',
     { preHandler: requireCollectionMenu },
