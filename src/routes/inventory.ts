@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import {
   db,
   getOrCreateIpId,
+  sqlite,
   syncItemCharacters
 } from '../db/index.js'
 import {
@@ -58,6 +59,23 @@ const idParamsSchema = z.object({
 })
 
 const stockInSchema = z.object({
+  quantity: z
+    .number()
+    .int('入库数量必须是整数')
+    .min(1, '入库数量至少为 1')
+    .max(99999, '单次入库数量过大')
+})
+
+const batchStockInSchema = z.object({
+  ids: z
+    .array(
+      z
+        .number()
+        .int('无效的商品 ID')
+        .positive('无效的商品 ID')
+    )
+    .min(1, '请选择要入库的商品')
+    .max(200, '一次最多入库 200 款商品'),
   quantity: z
     .number()
     .int('入库数量必须是整数')
@@ -144,6 +162,60 @@ function findById(id: number) {
   const row = baseQuery().where(eq(inventoryItems.id, id)).get()
   if (!row) return undefined
   return attachRoles([row])[0]
+}
+
+/** 解析角色文本为去重后的角色名列表（与保存时保持一致的分隔符规则） */
+function normalizeRoleNames(roleText: string) {
+  return [
+    ...new Set(
+      roleText
+        .split(/[\/、,，]/)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+  ]
+}
+
+/** 新增周边时查重：同一 IP + 系列 + 品类 + 角色组合 + 价格视为重复档案 */
+function findDuplicateArchive(input: {
+  ipId: number
+  categoryId: number
+  seriesId: number | null
+  price: number
+  roleText: string
+}) {
+  const wantedRoles = normalizeRoleNames(input.roleText).sort()
+  const candidates = db
+    .select({ id: inventoryItems.id })
+    .from(inventoryItems)
+    .where(
+      and(
+        eq(inventoryItems.ipId, input.ipId),
+        eq(inventoryItems.categoryId, input.categoryId),
+        input.seriesId == null
+          ? isNull(inventoryItems.seriesId)
+          : eq(inventoryItems.seriesId, input.seriesId),
+        eq(inventoryItems.price, input.price)
+      )
+    )
+    .all()
+  for (const candidate of candidates) {
+    const roles = db
+      .select({ name: characters.name })
+      .from(inventoryItemCharacters)
+      .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
+      .where(eq(inventoryItemCharacters.inventoryItemId, candidate.id))
+      .all()
+      .map((row) => row.name)
+      .sort()
+    if (
+      roles.length === wantedRoles.length &&
+      roles.every((name, index) => name === wantedRoles[index])
+    ) {
+      return findById(candidate.id)
+    }
+  }
+  return undefined
 }
 
 /** 周边管理列表：全账号共享的周边档案（stock 为共享可出售库存，仅用于展示） */
@@ -463,6 +535,56 @@ export async function inventoryRoutes(app: FastifyInstance) {
     })
   })
 
+  /** 库存货值统计：按当前可出售库存汇总到 IP / 品类 / 系列 / 角色 */
+  app.get('/api/inventory/value-stats', { preHandler: requireAuth }, async (_request, reply) => {
+    const rows = attachRoles(
+      baseQuery()
+        .where(
+          and(
+            eq(inventorySaleStocks.inInventory, 1),
+            sql`${inventorySaleStocks.stock} > 0`
+          )
+        )
+        .all()
+    )
+    type StatMap = Map<string, { name: string; value: number; quantity: number; skuCount: number }>
+    const ipMap: StatMap = new Map()
+    const categoryMap: StatMap = new Map()
+    const seriesMap: StatMap = new Map()
+    const roleMap: StatMap = new Map()
+    const add = (map: StatMap, name: string, value: number, quantity: number) => {
+      const item = map.get(name) ?? { name, value: 0, quantity: 0, skuCount: 0 }
+      item.value += value
+      item.quantity += quantity
+      item.skuCount += 1
+      map.set(name, item)
+    }
+    for (const row of rows) {
+      const quantity = Number(row.stock || 0)
+      const value = Number(row.price || 0) * quantity
+      add(ipMap, row.ip || '未分类 IP', value, quantity)
+      add(categoryMap, row.category || '未分类品类', value, quantity)
+      add(seriesMap, row.series || '未分类系列', value, quantity)
+      add(roleMap, row.role || '未标注角色', value, quantity)
+    }
+    const sortList = (map: StatMap) =>
+      [...map.values()]
+        .map((row) => ({ ...row, value: Math.round(row.value * 100) / 100 }))
+        .sort((a, b) => b.value - a.value || b.quantity - a.quantity || a.name.localeCompare(b.name))
+    const byIp = sortList(ipMap)
+    const byCategory = sortList(categoryMap)
+    const bySeries = sortList(seriesMap)
+    const byRole = sortList(roleMap)
+    const totalValue = byIp.reduce((sum, row) => sum + row.value, 0)
+    return ok(reply, {
+      totalValue: Math.round(totalValue * 100) / 100,
+      byIp,
+      byCategory,
+      bySeries,
+      byRole
+    })
+  })
+
   /** 全量周边档案：快速入库 / 售罄统计 / 收藏选择使用 */
   app.get('/api/merch/all', { preHandler: requireAuth }, async (_request, reply) => {
     return ok(reply, listArchive())
@@ -492,6 +614,18 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const categoryId = category.id
     const seriesId =
       inputSeriesId == null ? null : ensureSeriesExists(inputSeriesId, ipId)
+    const duplicate = findDuplicateArchive({
+      ipId,
+      categoryId,
+      seriesId,
+      price: fields.price,
+      roleText
+    })
+    if (duplicate) {
+      throw badRequest(
+        `已存在相同的周边档案「${duplicate.name}」（${duplicate.sku}），请勿重复新增`
+      )
+    }
     const now = new Date().toISOString()
 
     const inserted = db
@@ -658,6 +792,53 @@ export async function inventoryRoutes(app: FastifyInstance) {
 
     return ok(reply, findById(id), `已入库 ${quantity} 件`)
   })
+
+  /** 批量一键入库：多选商品，统一累加相同数量；全部校验通过后再写入 */
+  app.post(
+    '/api/inventory/batch-stock-in',
+    { preHandler: requirePermission('inventory:edit') },
+    async (request, reply) => {
+      const input = batchStockInSchema.parse(request.body)
+      const ids = [...new Set(input.ids)]
+      const items = ids.map((id) => findById(id))
+      if (items.some((item) => !item)) {
+        throw notFound('部分商品不存在或已被删除，请刷新后重试')
+      }
+
+      const now = new Date().toISOString()
+      const updated = sqlite.transaction(() => {
+        const list = []
+        for (const item of items) {
+          const existing = item!
+          const beforeStock = existing.stock
+          const afterStock = beforeStock + input.quantity
+          setSaleStock(existing.id, afterStock, now)
+          writeOperationLog(request, {
+            module: 'inventory',
+            action: 'stock_in',
+            targetType: 'inventory_item',
+            targetId: existing.id,
+            targetName: existing.name,
+            summary: `商品「${existing.name}」入库 ${input.quantity} 件（库存 ${beforeStock} → ${afterStock}）`,
+            detail: {
+              quantity: input.quantity,
+              beforeStock,
+              afterStock,
+              batch: true
+            }
+          })
+          list.push(findById(existing.id))
+        }
+        return list
+      })()
+
+      return ok(
+        reply,
+        updated,
+        `已为 ${ids.length} 款商品各入库 ${input.quantity} 件`
+      )
+    }
+  )
 
   app.delete('/api/inventory/:id', { preHandler: requirePermission('inventory:remove') }, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params)

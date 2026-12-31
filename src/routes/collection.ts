@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
-import { db } from '../db/index.js'
+import { db, sqlite } from '../db/index.js'
 import {
   categories,
   characters,
@@ -43,6 +43,80 @@ const addCollectionSchema = z.object({
   quantity: z.number().int('收藏数量必须是整数').min(1, '收藏数量至少为 1').max(99999, '收藏数量过大'),
   note: z.string().trim().max(200, '备注最多 200 个字').default('')
 })
+
+const batchAddCollectionSchema = z.object({
+  ids: z
+    .array(
+      z
+        .number()
+        .int('无效的商品 ID')
+        .positive('无效的商品 ID')
+    )
+    .min(1, '请选择要添加的商品')
+    .max(200, '一次最多添加 200 款商品'),
+  quantity: z.number().int('收藏数量必须是整数').min(1, '收藏数量至少为 1').max(99999, '收藏数量过大'),
+  note: z.string().trim().max(200, '备注最多 200 个字').default('')
+})
+
+const collectionIdsSchema = z.object({
+  ids: z
+    .array(
+      z
+        .number()
+        .int('无效的商品 ID')
+        .positive('无效的商品 ID')
+    )
+    .min(1, '请选择要操作的商品')
+    .max(200, '一次最多操作 200 款商品')
+})
+
+const batchUpdateCollectionNoteSchema = collectionIdsSchema.extend({
+  note: z.string().trim().max(200, '备注最多 200 个字').default('')
+})
+
+type ValueStatRow = { name: string; value: number; quantity: number; skuCount: number }
+
+/** 按 IP、品类、系列、角色汇总货值：数量 × 单价后降序排列 */
+function aggregateValueStats(
+  rows: Array<{
+    ip: string
+    category: string
+    series: string | null
+    role: string
+    price: number
+    quantity: number
+  }>
+) {
+  const ipMap = new Map<string, ValueStatRow>()
+  const categoryMap = new Map<string, ValueStatRow>()
+  const seriesMap = new Map<string, ValueStatRow>()
+  const roleMap = new Map<string, ValueStatRow>()
+  const add = (map: Map<string, ValueStatRow>, name: string, value: number, quantity: number) => {
+    const item = map.get(name) ?? { name, value: 0, quantity: 0, skuCount: 0 }
+    item.value += value
+    item.quantity += quantity
+    item.skuCount += 1
+    map.set(name, item)
+  }
+  for (const row of rows) {
+    const quantity = Number(row.quantity || 0)
+    const value = Number(row.price || 0) * quantity
+    add(ipMap, row.ip || '未分类 IP', value, quantity)
+    add(categoryMap, row.category || '未分类品类', value, quantity)
+    add(seriesMap, row.series || '未分类系列', value, quantity)
+    add(roleMap, row.role || '未标注角色', value, quantity)
+  }
+  const sortList = (map: Map<string, ValueStatRow>) =>
+    [...map.values()]
+      .map((row) => ({ ...row, value: Math.round(row.value * 100) / 100 }))
+      .sort((a, b) => b.value - a.value || b.quantity - a.quantity || a.name.localeCompare(b.name))
+  const byIp = sortList(ipMap)
+  const byCategory = sortList(categoryMap)
+  const bySeries = sortList(seriesMap)
+  const byRole = sortList(roleMap)
+  const totalValue = byIp.reduce((sum, row) => sum + row.value, 0)
+  return { totalValue: Math.round(totalValue * 100) / 100, byIp, byCategory, bySeries, byRole }
+}
 
 const updateCollectionSchema = z.object({
   quantity: z.number().int('收藏数量必须是整数').min(1, '收藏数量至少为 1').max(99999, '收藏数量过大'),
@@ -194,6 +268,30 @@ export async function collectionRoutes(app: FastifyInstance) {
     })
   })
 
+  /** 当前账号个人库存的货值统计：按筛选后的系列 / 角色汇总 */
+  app.get(
+    '/api/collection/value-stats',
+    { preHandler: requireCollectionMenu },
+    async (request, reply) => {
+      const query = collectionQuerySchema.parse(request.query)
+      const conditions = buildCollectionConditions(request.user.sub, query)
+      const rows = attachRoles(collectionBaseQuery().where(and(...conditions)).all())
+      return ok(
+        reply,
+        aggregateValueStats(
+          rows.map((row) => ({
+            ip: row.ip,
+            category: row.category,
+            series: row.series,
+            role: row.role,
+            price: Number(row.price),
+            quantity: Number(row.quantity)
+          }))
+        )
+      )
+    }
+  )
+
   /** 加入收藏：同一商品已存在时累加数量 */
   app.post('/api/collection', { preHandler: requireCollectionMenu }, async (request, reply) => {
     const input = addCollectionSchema.parse(request.body)
@@ -254,6 +352,191 @@ export async function collectionRoutes(app: FastifyInstance) {
 
     return ok(reply, updated, existing ? '收藏数量已累加' : '已加入收藏')
   })
+
+  /** 批量添加收藏：多选商品，统一数量与备注；已存在的商品累加数量 */
+  app.post('/api/collection/batch', { preHandler: requireCollectionMenu }, async (request, reply) => {
+    const input = batchAddCollectionSchema.parse(request.body)
+    const userId = request.user.sub
+    const ids = [...new Set(input.ids)]
+    const archives = db
+      .select({ id: inventoryItems.id, sku: inventoryItems.sku })
+      .from(inventoryItems)
+      .where(inArray(inventoryItems.id, ids))
+      .all()
+    if (archives.length !== ids.length) {
+      throw notFound('部分商品不存在或已被删除，请刷新后重试')
+    }
+    const archiveMap = new Map(archives.map((row) => [row.id, row]))
+
+    const now = new Date().toISOString()
+    const updatedList = sqlite.transaction(() => {
+      const list = []
+      for (const id of ids) {
+        const archive = archiveMap.get(id)!
+        const existing = findCollectionItem(id, userId)
+        if (existing) {
+          db.update(personalCollectionStocks)
+            .set({
+              quantity: existing.quantity + input.quantity,
+              note: input.note || existing.note,
+              updatedAt: now
+            })
+            .where(
+              and(
+                eq(personalCollectionStocks.userId, userId),
+                eq(personalCollectionStocks.inventoryItemId, id)
+              )
+            )
+            .run()
+        } else {
+          db.insert(personalCollectionStocks)
+            .values({
+              userId,
+              inventoryItemId: id,
+              quantity: input.quantity,
+              note: input.note,
+              updatedAt: now
+            })
+            .run()
+        }
+        const updated = findCollectionItem(id, userId)
+        writeOperationLog(request, {
+          module: 'collection',
+          action: 'create',
+          targetType: 'collection_item',
+          targetId: id,
+          targetName: updated?.name ?? archive.sku,
+          summary: `收藏商品「${updated?.name ?? archive.sku}」${input.quantity} 件${
+            existing ? `（原 ${existing.quantity} 件 → ${updated?.quantity ?? 0} 件）` : ''
+          }`,
+          detail: {
+            sku: archive.sku,
+            quantity: input.quantity,
+            beforeQuantity: existing?.quantity ?? 0,
+            afterQuantity: updated?.quantity ?? 0,
+            note: updated?.note ?? '',
+            batch: true
+          }
+        })
+        if (updated) list.push(updated)
+      }
+      return list
+    })()
+
+    return ok(reply, updatedList, `已为 ${ids.length} 款商品各添加 ${input.quantity} 件`)
+  })
+
+  /** 批量修改收藏备注：只改备注，不改数量 */
+  app.put(
+    '/api/collection/batch-note',
+    { preHandler: requireCollectionMenu },
+    async (request, reply) => {
+      const input = batchUpdateCollectionNoteSchema.parse(request.body)
+      const userId = request.user.sub
+      const ids = [...new Set(input.ids)]
+      const owned = db
+        .select({ inventoryItemId: personalCollectionStocks.inventoryItemId })
+        .from(personalCollectionStocks)
+        .where(
+          and(
+            eq(personalCollectionStocks.userId, userId),
+            inArray(personalCollectionStocks.inventoryItemId, ids)
+          )
+        )
+        .all()
+      if (owned.length !== ids.length) {
+        throw notFound('部分商品不在你的收藏中，请刷新后重试')
+      }
+
+      const now = new Date().toISOString()
+      const updatedList = sqlite.transaction(() => {
+        const list = []
+        for (const id of ids) {
+          const existing = findCollectionItem(id, userId)
+          db.update(personalCollectionStocks)
+            .set({ note: input.note, updatedAt: now })
+            .where(
+              and(
+                eq(personalCollectionStocks.userId, userId),
+                eq(personalCollectionStocks.inventoryItemId, id)
+              )
+            )
+            .run()
+          const updated = findCollectionItem(id, userId)
+          writeOperationLog(request, {
+            module: 'collection',
+            action: 'update',
+            targetType: 'collection_item',
+            targetId: id,
+            targetName: updated?.name ?? existing?.name ?? '',
+            summary: `批量修改收藏备注「${updated?.name ?? existing?.name ?? ''}」${
+              (existing?.note ?? '') === input.note
+                ? '（备注未变化）'
+                : `：${existing?.note || '无'} → ${input.note || '无'}`
+            }`,
+            detail: {
+              before: { note: existing?.note ?? '' },
+              after: { note: input.note },
+              batch: true
+            }
+          })
+          if (updated) list.push(updated)
+        }
+        return list
+      })()
+
+      return ok(reply, updatedList, `已修改 ${ids.length} 款收藏的备注`)
+    }
+  )
+
+  /** 批量移除收藏：只移出当前账号的个人库存，不影响档案与可出售库存 */
+  app.post(
+    '/api/collection/batch-remove',
+    { preHandler: requireCollectionMenu },
+    async (request, reply) => {
+      const input = collectionIdsSchema.parse(request.body)
+      const userId = request.user.sub
+      const ids = [...new Set(input.ids)]
+      const owned = db
+        .select({ inventoryItemId: personalCollectionStocks.inventoryItemId })
+        .from(personalCollectionStocks)
+        .where(
+          and(
+            eq(personalCollectionStocks.userId, userId),
+            inArray(personalCollectionStocks.inventoryItemId, ids)
+          )
+        )
+        .all()
+      if (owned.length !== ids.length) {
+        throw notFound('部分商品不在你的收藏中，请刷新后重试')
+      }
+
+      sqlite.transaction(() => {
+        for (const id of ids) {
+          const existing = findCollectionItem(id, userId)
+          db.delete(personalCollectionStocks)
+            .where(
+              and(
+                eq(personalCollectionStocks.userId, userId),
+                eq(personalCollectionStocks.inventoryItemId, id)
+              )
+            )
+            .run()
+          writeOperationLog(request, {
+            module: 'collection',
+            action: 'delete',
+            targetType: 'collection_item',
+            targetId: id,
+            targetName: existing?.name ?? '',
+            summary: `批量移除收藏「${existing?.name ?? ''}」（${existing?.quantity ?? 0} 件）`,
+            detail: { quantity: existing?.quantity ?? 0, note: existing?.note ?? '', batch: true }
+          })
+        }
+      })()
+
+      return ok(reply, null, `已移除 ${ids.length} 款收藏`)
+    }
+  )
 
   /** 编辑收藏数量与备注 */
   app.put('/api/collection/:id', { preHandler: requireCollectionMenu }, async (request, reply) => {

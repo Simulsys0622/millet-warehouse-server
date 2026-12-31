@@ -79,7 +79,7 @@ async function createItem(name: string, stock: number) {
     body: {
       ip: '鸣潮',
       category: '吧唧',
-      role: '',
+      role: name,
       price: 12,
       stock,
       status: 'on_sale',
@@ -310,6 +310,213 @@ test('共享可出售库存：跨账号可见、售出扣减、撤销恢复与�
   })
   assert.equal(overSale.status, 400)
   assert.equal((await api('GET', `/api/inventory/${item.id}`, { token: adminToken })).body.data.stock, 4)
+})
+
+test('新增周边查重：同 IP/系列/品类/角色/价格拒绝重复', async () => {
+  const payload = {
+    ip: '鸣潮',
+    category: '吧唧',
+    role: '查重测试角色',
+    price: 23,
+    stock: 0,
+    status: 'on_sale',
+    note: '第一次录入'
+  }
+  const first = await api('POST', '/api/inventory', { token: adminToken, body: payload })
+  assert.equal(first.status, 200, first.body.msg)
+
+  const duplicate = await api('POST', '/api/inventory', {
+    token: adminToken,
+    body: { ...payload, note: '重复录入', stock: 5 }
+  })
+  assert.equal(duplicate.status, 400)
+  assert.ok(duplicate.body.msg.includes('已存在相同的周边档案'))
+
+  // 价格不同、角色不同都不算重复
+  assert.equal(
+    (await api('POST', '/api/inventory', { token: adminToken, body: { ...payload, price: 24 } })).status,
+    200
+  )
+  assert.equal(
+    (await api('POST', '/api/inventory', { token: adminToken, body: { ...payload, role: '查重测试角色B' } })).status,
+    200
+  )
+})
+
+test('批量一键入库：多选商品统一累加库存并校验权限', async () => {
+  const itemA = await createItem('批量入库测试商品A', 0)
+  const itemB = await createItem('批量入库测试商品B', 2)
+
+  // 售出角色有 inventory:sell 但没有 inventory:edit，不能入库
+  const forbidden = await api('POST', '/api/inventory/batch-stock-in', {
+    token: sellerToken,
+    body: { ids: [itemA.id, itemB.id], quantity: 2 }
+  })
+  assert.equal(forbidden.status, 403)
+
+  // 有 inventory:edit 的编辑角色可以批量入库
+  const res = await api('POST', '/api/inventory/batch-stock-in', {
+    token: editorToken,
+    body: { ids: [itemA.id, itemB.id], quantity: 3 }
+  })
+  assert.equal(res.status, 200, res.body.msg)
+  assert.equal(res.body.data.length, 2)
+  assert.equal((await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })).body.data.stock, 3)
+  assert.equal((await api('GET', `/api/inventory/${itemB.id}`, { token: adminToken })).body.data.stock, 5)
+
+  // 重复 ID 只入库一次
+  const dedup = await api('POST', '/api/inventory/batch-stock-in', {
+    token: adminToken,
+    body: { ids: [itemA.id, itemA.id], quantity: 1 }
+  })
+  assert.equal(dedup.status, 200, dedup.body.msg)
+  assert.equal(dedup.body.data.length, 1)
+  assert.equal((await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })).body.data.stock, 4)
+
+  // 库存货值按品类统计与库存汇总口径一致
+  const valueStats = await api('GET', '/api/inventory/value-stats', { token: adminToken })
+  assert.equal(valueStats.status, 200)
+  assert.ok(valueStats.body.data.totalValue > 0)
+  assert.ok(
+    valueStats.body.data.byCategory.reduce((sum: number, row: any) => sum + row.value, 0) <=
+      valueStats.body.data.totalValue + 0.01
+  )
+  assert.ok(valueStats.body.data.byCategory.some((row: any) => row.name === '吧唧'))
+  assert.ok(
+    valueStats.body.data.byRole.some((row: any) => row.name === '批量入库测试商品B' && row.value > 0)
+  )
+  assert.ok(Array.isArray(valueStats.body.data.bySeries) && valueStats.body.data.bySeries.length > 0)
+  assert.ok(
+    valueStats.body.data.byIp.some((row: any) => row.name === '鸣潮' && row.value > 0)
+  )
+
+  // 参数与不存在商品校验
+  assert.equal(
+    (await api('POST', '/api/inventory/batch-stock-in', { token: adminToken, body: { ids: [], quantity: 1 } })).status,
+    400
+  )
+  assert.equal(
+    (await api('POST', '/api/inventory/batch-stock-in', { token: adminToken, body: { ids: [itemA.id], quantity: 0 } })).status,
+    400
+  )
+  assert.equal(
+    (await api('POST', '/api/inventory/batch-stock-in', { token: adminToken, body: { ids: [itemA.id, 99999999], quantity: 1 } })).status,
+    404
+  )
+  assert.equal((await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })).body.data.stock, 4)
+})
+
+test('批量添加收藏：多选商品统一数量和备注，已存在时累加', async () => {
+  const itemA = await createItem('批量收藏测试商品A', 0)
+  const itemB = await createItem('批量收藏测试商品B', 0)
+
+  // 没有 menu:collection 的角色不能批量添加收藏
+  assert.equal(
+    (
+      await api('POST', '/api/collection/batch', {
+        token: editorToken,
+        body: { ids: [itemA.id, itemB.id], quantity: 1, note: '' }
+      })
+    ).status,
+    403
+  )
+
+  const res = await api('POST', '/api/collection/batch', {
+    token: staffBToken,
+    body: { ids: [itemA.id, itemB.id, itemA.id], quantity: 2, note: '批量备注' }
+  })
+  assert.equal(res.status, 200, res.body.msg)
+  assert.equal(res.body.data.length, 2)
+  assert.equal(res.body.data[0].quantity, 2)
+  assert.equal(res.body.data[0].note, '批量备注')
+
+  const list = await api('GET', '/api/collection?current=1&size=100', { token: staffBToken })
+  const rowA = list.body.data.items.find((row: any) => row.inventoryItemId === itemA.id)
+  const rowB = list.body.data.items.find((row: any) => row.inventoryItemId === itemB.id)
+  assert.equal(rowA.quantity, 2)
+  assert.equal(rowB.quantity, 2)
+  assert.equal(rowB.note, '批量备注')
+
+  // 再次批量添加时累加数量，空备注保留原备注
+  const again = await api('POST', '/api/collection/batch', {
+    token: staffBToken,
+    body: { ids: [itemA.id], quantity: 3, note: '' }
+  })
+  assert.equal(again.status, 200, again.body.msg)
+  assert.equal(again.body.data[0].quantity, 5)
+  assert.equal(again.body.data[0].note, '批量备注')
+
+  assert.equal(
+    (await api('POST', '/api/collection/batch', { token: staffBToken, body: { ids: [], quantity: 1 } }))
+      .status,
+    400
+  )
+  assert.equal(
+    (
+      await api('POST', '/api/collection/batch', {
+        token: staffBToken,
+        body: { ids: [itemA.id, 99999999], quantity: 1 }
+      })
+    ).status,
+    404
+  )
+
+  // 个人库存货值统计按品类汇总
+  const stats = await api('GET', '/api/collection/value-stats', { token: staffBToken })
+  assert.equal(stats.status, 200)
+  assert.equal(stats.body.data.totalValue, (5 + 2) * 12)
+  const categoryStat = stats.body.data.byCategory.find((row: any) => row.name === '吧唧')
+  assert.equal(categoryStat.value, (5 + 2) * 12)
+  assert.equal(categoryStat.quantity, 7)
+  assert.equal(categoryStat.skuCount, 2)
+  assert.ok(
+    stats.body.data.byRole.some(
+      (row: any) => row.name === '批量收藏测试商品A' && row.value === 5 * 12
+    )
+  )
+  const seriesStat = stats.body.data.bySeries.find((row: any) => row.name === '未分类系列')
+  assert.equal(seriesStat.value, (5 + 2) * 12)
+  assert.equal(seriesStat.quantity, 7)
+  const ipStat = stats.body.data.byIp.find((row: any) => row.name === '鸣潮')
+  assert.equal(ipStat.value, (5 + 2) * 12)
+
+  // 批量修改备注
+  assert.equal(
+    (
+      await api('PUT', '/api/collection/batch-note', {
+        token: editorToken,
+        body: { ids: [itemA.id], note: '无权' }
+      })
+    ).status,
+    403
+  )
+  const noteRes = await api('PUT', '/api/collection/batch-note', {
+    token: staffBToken,
+    body: { ids: [itemA.id, itemB.id], note: '统一备注' }
+  })
+  assert.equal(noteRes.status, 200, noteRes.body.msg)
+  assert.equal(noteRes.body.data.length, 2)
+  assert.ok(noteRes.body.data.every((row: any) => row.note === '统一备注'))
+  const afterNote = await api('GET', '/api/collection?current=1&size=100', { token: staffBToken })
+  assert.ok(afterNote.body.data.items.every((row: any) => row.note === '统一备注'))
+
+  // 批量移除收藏，不影响共享库存
+  assert.equal(
+    (await api('POST', '/api/collection/batch-remove', { token: editorToken, body: { ids: [itemA.id] } }))
+      .status,
+    403
+  )
+  const removeRes = await api('POST', '/api/collection/batch-remove', {
+    token: staffBToken,
+    body: { ids: [itemA.id, itemB.id] }
+  })
+  assert.equal(removeRes.status, 200, removeRes.body.msg)
+  const afterRemove = await api('GET', '/api/collection?current=1&size=100', { token: staffBToken })
+  assert.equal(afterRemove.body.data.total, 0)
+  assert.equal(
+    (await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })).body.data.stock,
+    0
+  )
 })
 
 test('个人库存：账号隔离、重复加入累加、编辑移除互不影响', async () => {
