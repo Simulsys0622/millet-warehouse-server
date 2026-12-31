@@ -91,6 +91,7 @@ const saleSelect = {
   ip: ips.name,
   category: categories.name,
   series: seriesTable.name,
+  style: inventoryItems.style,
   sellerName: users.displayName,
   sellerUsername: users.username
 }
@@ -112,6 +113,7 @@ function attachSaleDetails<
     inventoryItemId: number
     category: string
     series: string | null
+    style?: string | null
     quantity: number
     totalAmount: number
     unitCost: number
@@ -140,7 +142,8 @@ function attachSaleDetails<
 
   return rows.map((row) => {
     const role = (map.get(row.inventoryItemId) ?? []).join(' / ')
-    const itemName = [row.series, row.category, role].filter(Boolean).join(' · ')
+    const style = (row.style ?? '').trim()
+    const itemName = `${[row.series, row.category, role].filter(Boolean).join(' · ')}${style ? `（${style}）` : ''}`
     const quantity = Number(row.quantity || 0)
     const totalAmount = Number(row.totalAmount || 0)
     const unitCost = Number(row.unitCost || 0)

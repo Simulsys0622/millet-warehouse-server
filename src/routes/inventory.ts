@@ -42,6 +42,8 @@ const inventoryInputSchema = z.object({
   role: z.string().trim().max(120, '角色最多 120 个字符').default(''),
   /** 品类名称，必须选择末级品类，如 吧唧 / 亚克力立牌 */
   category: z.string().trim().min(1, '请选择商品品类').max(40, '品类名称过长'),
+  /** 款式（选填）：用于区分同系列、同品类、同角色的不同版本 */
+  style: z.string().trim().max(40, '款式最多 40 个字符').optional(),
   /** 可选：系列 id；不传时新建为空，更新时保留原值 */
   seriesId: z.number().int().positive('无效的系列').nullable().optional(),
   price: z.number().min(0, '售价不能小于 0').max(9999999, '售价过大'),
@@ -130,7 +132,9 @@ function baseQuery() {
  * 没有关联系列时退回「品类 · 角色」。
  * name 不再存数据库，改了品类或角色时自动跟着变。
  */
-function attachRoles<T extends { id: number; category: string; series: string | null }>(rows: T[]) {
+function attachRoles<
+  T extends { id: number; category: string; series: string | null; style?: string | null }
+>(rows: T[]) {
   const map = new Map<number, string[]>()
   if (rows.length > 0) {
     const ids = rows.map((row) => row.id)
@@ -154,7 +158,8 @@ function attachRoles<T extends { id: number; category: string; series: string | 
   return rows.map((row) => {
     const role = (map.get(row.id) ?? []).join(' / ')
     const parts = [row.series, row.category, role].filter(Boolean)
-    return { ...row, role, name: parts.join(' · ') }
+    const style = (row.style ?? '').trim()
+    return { ...row, role, name: `${parts.join(' · ')}${style ? `（${style}）` : ''}` }
   })
 }
 
@@ -183,10 +188,11 @@ function findDuplicateArchive(input: {
   seriesId: number | null
   price: number
   roleText: string
+  style: string
 }) {
   const wantedRoles = normalizeRoleNames(input.roleText).sort()
   const candidates = db
-    .select({ id: inventoryItems.id })
+    .select({ id: inventoryItems.id, style: inventoryItems.style })
     .from(inventoryItems)
     .where(
       and(
@@ -200,6 +206,7 @@ function findDuplicateArchive(input: {
     )
     .all()
   for (const candidate of candidates) {
+    if ((candidate.style ?? '') !== input.style) continue
     const roles = db
       .select({ name: characters.name })
       .from(inventoryItemCharacters)
@@ -607,8 +614,10 @@ export async function inventoryRoutes(app: FastifyInstance) {
       seriesId: inputSeriesId,
       imageUrl,
       stock,
+      style: inputStyle,
       ...fields
     } = input
+    const style = inputStyle ?? ''
     const ipId = getOrCreateIpId(ipName)
     const category = findCategoryByName(categoryName)
     const categoryId = category.id
@@ -619,7 +628,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
       categoryId,
       seriesId,
       price: fields.price,
-      roleText
+      roleText,
+      style
     })
     if (duplicate) {
       throw badRequest(
@@ -632,6 +642,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .insert(inventoryItems)
       .values({
         ...fields,
+        style,
         imageUrl: imageUrl ?? '',
         sku: generateUniqueSku(),
         ipId,
@@ -659,6 +670,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
         ip: ipName,
         category: categoryName,
         role: roleText,
+        style,
         seriesId,
         note: fields.note
       }
@@ -682,8 +694,10 @@ export async function inventoryRoutes(app: FastifyInstance) {
       seriesId: inputSeriesId,
       imageUrl,
       stock,
+      style: inputStyle,
       ...fields
     } = input
+    const nextStyle = inputStyle === undefined ? (existing.style ?? '') : inputStyle
     const ipId = getOrCreateIpId(ipName)
     const category = findCategoryByName(categoryName)
     const categoryId = category.id
@@ -702,6 +716,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     db.update(inventoryItems)
       .set({
         ...fields,
+        style: nextStyle,
         imageUrl: nextImageUrl,
         ipId,
         categoryId,
@@ -728,6 +743,9 @@ export async function inventoryRoutes(app: FastifyInstance) {
       changes.push(`角色 ${existing.role || '无'} → ${roleText || '无'}`)
     }
     if (existing.seriesId !== seriesId) changes.push('系列已调整')
+    if ((existing.style ?? '') !== nextStyle) {
+      changes.push(`款式 ${existing.style || '无'} → ${nextStyle || '无'}`)
+    }
     if (existing.note !== fields.note) changes.push('备注已修改')
     if (existing.imageUrl !== nextImageUrl) changes.push('商品图片已更换')
     writeOperationLog(request, {
@@ -746,6 +764,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
           ip: existing.ip,
           category: existing.category,
           role: existing.role,
+          style: existing.style ?? '',
           seriesId: existing.seriesId,
           note: existing.note
         },
@@ -757,6 +776,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
           ip: ipName,
           category: categoryName,
           role: roleText,
+          style: nextStyle,
           seriesId,
           note: fields.note
         }

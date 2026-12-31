@@ -341,6 +341,22 @@ test('新增周边查重：同 IP/系列/品类/角色/价格拒绝重复', asyn
     (await api('POST', '/api/inventory', { token: adminToken, body: { ...payload, role: '查重测试角色B' } })).status,
     200
   )
+
+  // 同系列同品类同角色同价格，款式不同可以并存，名称带款式后缀
+  const styled = await api('POST', '/api/inventory', {
+    token: adminToken,
+    body: { ...payload, style: '第一弹' }
+  })
+  assert.equal(styled.status, 200, styled.body.msg)
+  assert.ok(styled.body.data.name.endsWith('（第一弹）'))
+  assert.equal(
+    (await api('POST', '/api/inventory', { token: adminToken, body: { ...payload, style: '第一弹' } })).status,
+    400
+  )
+  assert.equal(
+    (await api('POST', '/api/inventory', { token: adminToken, body: { ...payload, style: '原版' } })).status,
+    200
+  )
 })
 
 test('批量一键入库：多选商品统一累加库存并校验权限', async () => {

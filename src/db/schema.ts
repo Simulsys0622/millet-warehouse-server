@@ -89,6 +89,8 @@ export const inventoryItems = sqliteTable('inventory_items', {
     .notNull()
     .references(() => categories.id),
   seriesId: integer('series_id').references(() => series.id),
+  /** 款式（选填，用于区分同系列同角色的不同版本） */
+  style: text('style').notNull().default(''),
   sku: text('sku').notNull().unique(),
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
   imageUrl: text('image_url').notNull().default(''),

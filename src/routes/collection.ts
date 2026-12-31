@@ -124,7 +124,7 @@ const updateCollectionSchema = z.object({
 })
 
 function attachRoles<
-  T extends { id: number; category: string; series: string | null }
+  T extends { id: number; category: string; series: string | null; style?: string | null }
 >(rows: T[]) {
   const map = new Map<number, string[]>()
   if (rows.length > 0) {
@@ -148,7 +148,8 @@ function attachRoles<
   return rows.map((row) => {
     const role = (map.get(row.id) ?? []).join(' / ')
     const parts = [row.series, row.category, role].filter(Boolean)
-    return { ...row, role, name: parts.join(' · ') }
+    const style = (row.style ?? '').trim()
+    return { ...row, role, name: `${parts.join(' · ')}${style ? `（${style}）` : ''}` }
   })
 }
 
@@ -167,7 +168,8 @@ function collectionBaseQuery() {
       archiveNote: inventoryItems.note,
       ip: ips.name,
       category: categories.name,
-      series: seriesTable.name
+      series: seriesTable.name,
+      style: inventoryItems.style
     })
     .from(personalCollectionStocks)
     .innerJoin(inventoryItems, eq(personalCollectionStocks.inventoryItemId, inventoryItems.id))

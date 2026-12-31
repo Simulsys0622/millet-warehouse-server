@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   category_id INTEGER NOT NULL REFERENCES categories(id),
   series_id INTEGER REFERENCES series(id),
+  style TEXT NOT NULL DEFAULT '',
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
@@ -868,6 +869,14 @@ function migrateLegacyStocksToPersonalCollection(hadCollectionTable: boolean) {
   })()
 }
 
+/** 给旧库 inventory_items 补 style（款式）字段 */
+function ensureInventoryStyleColumn() {
+  const columns = getTableColumns('inventory_items')
+  if (columns.length > 0 && !columns.some((column) => column.name === 'style')) {
+    sqlite.exec("ALTER TABLE inventory_items ADD COLUMN style TEXT NOT NULL DEFAULT ''")
+  }
+}
+
 /** 建表 + 数据迁移 + 首次启动时写入默认管理员、字典和示例库存 */
 export function initDatabase() {
   const hadInventoryTable =
@@ -906,6 +915,7 @@ export function initDatabase() {
     ensureDefaultSeries()
   }
   migrateInventorySchemaIfNeeded()
+  ensureInventoryStyleColumn()
   ensureInventoryStockTrackingColumn()
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
