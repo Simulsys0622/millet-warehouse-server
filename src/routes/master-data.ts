@@ -9,7 +9,6 @@ import {
   inventoryItemCharacters,
   inventoryItems,
   ips,
-  series,
   themes
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
@@ -35,14 +34,6 @@ const categoryInputSchema = z.object({
 const themeInputSchema = z.object({
   ipId: z.number().int().positive('请选择所属 IP'),
   name: z.string().trim().min(1, '请输入主题名称').max(60, '主题名称最多 60 个字符'),
-  sortOrder: sortOrderSchema.default(0)
-})
-
-const seriesInputSchema = z.object({
-  ipId: z.number().int().positive('请选择所属 IP'),
-  name: z.string().trim().min(1, '请输入款型名称').max(60, '款型名称最多 60 个字符'),
-  partnerName: z.string().trim().max(60, '合作方最多 60 个字符').nullable().optional(),
-  releaseDate: z.string().trim().max(20, '发售日期过长').nullable().optional(),
   sortOrder: sortOrderSchema.default(0)
 })
 
@@ -92,28 +83,72 @@ function getCategory(id: number) {
     .get()
 }
 
-function getSeries(id: number) {
-  return db.select().from(series).where(eq(series.id, id)).get()
-}
-
 function getTheme(id: number) {
   return db.select().from(themes).where(eq(themes.id, id)).get()
 }
 
-/** 校验品类上级：只能挂到一级品类下，最多两级 */
+const MAX_CATEGORY_DEPTH = 3
+
+function getCategoryTreeRows() {
+  return db
+    .select({ id: categories.id, parentId: categories.parentId })
+    .from(categories)
+    .all()
+}
+
+function getCategoryDepth(id: number, rows = getCategoryTreeRows()): number {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  let depth = 0
+  let current = byId.get(id)
+  const seen = new Set<number>()
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    depth++
+    current = current.parentId == null ? undefined : byId.get(current.parentId)
+  }
+  return depth
+}
+
+function getCategorySubtreeHeight(rootId: number, rows = getCategoryTreeRows()): number {
+  const childrenByParent = new Map<number, number[]>()
+  for (const row of rows) {
+    if (row.parentId == null) continue
+    const children = childrenByParent.get(row.parentId) ?? []
+    children.push(row.id)
+    childrenByParent.set(row.parentId, children)
+  }
+  const height = (id: number, seen: Set<number>): number => {
+    if (seen.has(id)) return 0
+    const next = new Set(seen)
+    next.add(id)
+    return (childrenByParent.get(id) ?? []).reduce((max, childId) => {
+      return Math.max(max, 1 + height(childId, next))
+    }, 0)
+  }
+  return height(rootId, new Set())
+}
+
+/** 校验品类上级：最多三级，且不能形成循环 */
 function resolveCategoryParentId(parentId: number | null | undefined, selfId?: number) {
   if (parentId == null) return null
   if (selfId != null && parentId === selfId) throw badRequest('品类不能作为自己的上级')
-  const parent = db.select().from(categories).where(eq(categories.id, parentId)).get()
+  const rows = getCategoryTreeRows()
+  const parent = rows.find((row) => row.id === parentId)
   if (!parent) throw badRequest('上级品类不存在')
-  if (parent.parentId != null) throw badRequest('品类最多支持两级，请选择一级品类作为上级')
   if (selfId != null) {
-    const child = db
-      .select({ id: categories.id })
-      .from(categories)
-      .where(eq(categories.parentId, selfId))
-      .get()
-    if (child) throw badRequest('该品类下还有子品类，不能再设置上级品类')
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    let cursor: number | null | undefined = parent.parentId
+    const seen = new Set<number>()
+    while (cursor != null && !seen.has(cursor)) {
+      if (cursor === selfId) throw badRequest('不能将品类移动到自己的子品类下')
+      seen.add(cursor)
+      cursor = byId.get(cursor)?.parentId
+    }
+  }
+  const parentDepth = getCategoryDepth(parentId, rows)
+  const subtreeHeight = selfId == null ? 0 : getCategorySubtreeHeight(selfId, rows)
+  if (parentDepth + 1 + subtreeHeight > MAX_CATEGORY_DEPTH) {
+    throw badRequest(`品类最多支持${MAX_CATEGORY_DEPTH}级，请选择层级更浅的上级品类`)
   }
   return parentId
 }
@@ -143,7 +178,7 @@ function normalizeOptional(value: string | null | undefined) {
 }
 
 /**
- * 品类 / 系列 / 角色字典维护接口。
+ * 品类 / 主题 / 角色字典维护接口。
  * 这些字典都只做逻辑上的“增改删”；仍被商品引用的条目不能删除，避免破坏库存关联。
  */
 export async function masterDataRoutes(app: FastifyInstance) {
@@ -207,17 +242,26 @@ export async function masterDataRoutes(app: FastifyInstance) {
           throw badRequest('品类列表已发生变化，请刷新后重试')
         }
         const nodeById = new Map(nodes.map((node) => [node.id, node]))
-        const childIds = new Set(
-          nodes.filter((node) => node.parentId != null).map((node) => node.id)
-        )
+        const childrenByParent = new Map<number | null, number[]>()
         for (const node of nodes) {
           if (node.parentId == null) continue
           if (node.parentId === node.id) throw badRequest('品类不能作为自己的上级')
-          const parent = nodeById.get(node.parentId)
-          if (!parent) throw badRequest('上级品类不存在')
-          if (parent.parentId != null) throw badRequest('品类最多支持两级，不能挂到二级品类下')
-          if (childIds.has(node.id)) throw badRequest('带有子品类的分组不能移动到其他分组下')
+          if (!nodeById.has(node.parentId)) throw badRequest('上级品类不存在')
+          const children = childrenByParent.get(node.parentId) ?? []
+          children.push(node.id)
+          childrenByParent.set(node.parentId, children)
         }
+        const roots = nodes.filter((node) => node.parentId == null)
+        let visited = 0
+        const visit = (id: number, depth: number) => {
+          if (depth > MAX_CATEGORY_DEPTH) {
+            throw badRequest(`品类最多支持${MAX_CATEGORY_DEPTH}级，请调整层级后再保存`)
+          }
+          visited++
+          for (const childId of childrenByParent.get(id) ?? []) visit(childId, depth + 1)
+        }
+        for (const root of roots) visit(root.id, 1)
+        if (visited !== nodes.length) throw badRequest('品类层级中存在循环引用')
         db.transaction((tx) => {
           nodes.forEach((node, index) => {
             tx.update(categories)
@@ -357,183 +401,6 @@ export async function masterDataRoutes(app: FastifyInstance) {
         ? `品类已删除，${children.length} 个子品类已转为未分组`
         : '品类已删除'
     )
-    }
-  )
-
-  /* --------------------------------- 系列 --------------------------------- */
-
-  app.post(
-    '/api/series',
-    { preHandler: requirePermission('master-data:add') },
-    async (request, reply) => {
-    const input = seriesInputSchema.parse(request.body)
-    ensureIpsExists(input.ipId)
-    const duplicate = db
-      .select({ id: series.id })
-      .from(series)
-      .where(and(eq(series.ipId, input.ipId), eq(series.name, input.name)))
-      .get()
-    if (duplicate) throw badRequest(`该 IP 下已经存在款型「${input.name}」`)
-
-    const code = generateCode('custom-series', (value) => {
-      return !!db.select({ id: series.id }).from(series).where(eq(series.code, value)).get()
-    })
-    const inserted = db
-      .insert(series)
-      .values({
-        ipId: input.ipId,
-        name: input.name,
-        code,
-        partnerName: normalizeOptional(input.partnerName),
-        releaseDate: normalizeOptional(input.releaseDate),
-        sortOrder: input.sortOrder,
-        isActive: 1,
-        createdAt: nowIso()
-      })
-      .returning({ id: series.id })
-      .get()
-    writeOperationLog(request, {
-      module: 'master-data',
-      action: 'create',
-      targetType: 'series',
-      targetId: inserted.id,
-      targetName: input.name,
-      summary: `新增款型「${input.name}」`,
-      detail: {
-        name: input.name,
-        ipId: input.ipId,
-        partnerName: normalizeOptional(input.partnerName),
-        releaseDate: normalizeOptional(input.releaseDate)
-      }
-    })
-    return ok(reply, getSeries(inserted.id), '款型已新增')
-    }
-  )
-
-  app.put(
-    '/api/series/reorder',
-    { preHandler: requirePermission('master-data:edit') },
-    async (request, reply) => {
-      const { ids } = reorderIdsSchema.parse(request.body)
-      if (new Set(ids).size !== ids.length) throw badRequest('款型顺序中存在重复项')
-
-      const existingIds = db
-        .select({ id: series.id })
-        .from(series)
-        .all()
-        .map((row) => row.id)
-      const existingIdSet = new Set(existingIds)
-      if (ids.length !== existingIds.length || ids.some((id) => !existingIdSet.has(id))) {
-        throw badRequest('款型列表已发生变化，请刷新后重试')
-      }
-
-      db.transaction((tx) => {
-        ids.forEach((id, index) => {
-          tx.update(series)
-            .set({ sortOrder: index + 1 })
-            .where(eq(series.id, id))
-            .run()
-        })
-      })
-      writeOperationLog(request, {
-        module: 'master-data',
-        action: 'reorder',
-        targetType: 'series',
-        summary: '调整款型排序',
-        detail: { ids }
-      })
-      return ok(
-        reply,
-        db.select().from(series).orderBy(series.sortOrder, series.id).all(),
-        '款型排序已保存'
-      )
-    }
-  )
-
-  app.put(
-    '/api/series/:id',
-    { preHandler: requirePermission('master-data:edit') },
-    async (request, reply) => {
-    const { id } = idParamsSchema.parse(request.params)
-    const input = seriesInputSchema.parse(request.body)
-    const existing = getSeries(id)
-    if (!existing) throw notFound('款型不存在或已被删除')
-    ensureIpsExists(input.ipId)
-    const duplicate = db
-      .select({ id: series.id })
-      .from(series)
-      .where(
-        and(eq(series.ipId, input.ipId), eq(series.name, input.name), ne(series.id, id))
-      )
-      .get()
-    if (duplicate) throw badRequest(`该 IP 下已经存在款型「${input.name}」`)
-    if (input.ipId !== existing.ipId) {
-      const used = db
-        .select({ id: inventoryItems.id })
-        .from(inventoryItems)
-        .where(eq(inventoryItems.seriesId, id))
-        .get()
-      if (used) throw badRequest('该款型正在被商品使用，不能修改所属 IP')
-    }
-
-    db.update(series)
-      .set({
-        ipId: input.ipId,
-        name: input.name,
-        partnerName: normalizeOptional(input.partnerName),
-        releaseDate: normalizeOptional(input.releaseDate),
-        sortOrder: input.sortOrder
-      })
-      .where(eq(series.id, id))
-      .run()
-    writeOperationLog(request, {
-      module: 'master-data',
-      action: 'update',
-      targetType: 'series',
-      targetId: id,
-      targetName: input.name,
-      summary: `编辑款型「${existing.name}」${existing.name !== input.name ? ` → 「${input.name}」` : ''}`,
-      detail: {
-        before: existing,
-        after: {
-          ...existing,
-          ipId: input.ipId,
-          name: input.name,
-          partnerName: normalizeOptional(input.partnerName),
-          releaseDate: normalizeOptional(input.releaseDate),
-          sortOrder: input.sortOrder
-        }
-      }
-    })
-    return ok(reply, getSeries(id), '款型已保存')
-    }
-  )
-
-  app.delete(
-    '/api/series/:id',
-    { preHandler: requirePermission('master-data:delete') },
-    async (request, reply) => {
-    const { id } = idParamsSchema.parse(request.params)
-    const existing = getSeries(id)
-    if (!existing) throw notFound('款型不存在或已被删除')
-    const used = db
-      .select({ id: inventoryItems.id })
-      .from(inventoryItems)
-      .where(eq(inventoryItems.seriesId, id))
-      .get()
-    if (used) throw badRequest('该款型正在被商品使用，不能删除')
-
-    db.delete(series).where(eq(series.id, id)).run()
-    writeOperationLog(request, {
-      module: 'master-data',
-      action: 'delete',
-      targetType: 'series',
-      targetId: id,
-      targetName: existing.name,
-      summary: `删除款型「${existing.name}」`,
-      detail: { name: existing.name, code: existing.code, ipId: existing.ipId }
-    })
-    return ok(reply, null, '款型已删除')
     }
   )
 

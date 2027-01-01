@@ -8,7 +8,6 @@ import {
   inventorySaleStocks,
   ips,
   sales,
-  series as seriesTable,
   themes as themesTable,
   users
 } from '../db/schema.js'
@@ -90,7 +89,6 @@ const saleSelect = {
   itemPrice: inventoryItems.price,
   ip: ips.name,
   category: categories.name,
-  series: seriesTable.name,
   theme: themesTable.name,
   style: inventoryItems.style,
   customName: inventoryItems.customName,
@@ -105,7 +103,6 @@ function baseSaleQuery() {
     .innerJoin(inventoryItems, eq(sales.inventoryItemId, inventoryItems.id))
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
-    .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
     .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
     .innerJoin(users, eq(sales.userId, users.id))
 }
@@ -144,7 +141,6 @@ function buildSaleConditions(query: z.infer<typeof salesPageQuerySchema>) {
     conditions.push(sql`(
       lower(${inventoryItems.sku}) like ${like}
       or lower(${categories.name}) like ${like}
-      or lower(coalesce(${seriesTable.name}, '')) like ${like}
       or lower(coalesce(${themesTable.name}, '')) like ${like}
       or lower(coalesce(${inventoryItems.customName}, '')) like ${like}
       or lower(${users.displayName}) like ${like}
@@ -190,7 +186,6 @@ export async function salesRoutes(app: FastifyInstance) {
       .innerJoin(inventoryItems, eq(sales.inventoryItemId, inventoryItems.id))
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
-      .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
       .innerJoin(users, eq(sales.userId, users.id))
       .where(where)
       .get()

@@ -4,7 +4,6 @@ import { characters, inventoryItemCharacters } from '../db/schema.js'
 
 export interface InventoryDisplaySource {
   category: string
-  series: string | null
   theme?: string | null
   style?: string | null
   customName?: string | null
@@ -12,7 +11,7 @@ export interface InventoryDisplaySource {
 
 /**
  * 商品展示名称的唯一生成入口（库存管理 / 周边管理 / 收藏 / 销售记录共用）：
- * 自定义名称优先；否则有主题用主题、没有主题用款型；最后拼「品类 · 角色（款式）」。
+ * 自定义名称优先；否则按「主题 · 品类 · 角色（款式）」自动拼接。
  */
 export function buildInventoryDisplayName(
   source: InventoryDisplaySource & { role: string }
@@ -20,8 +19,7 @@ export function buildInventoryDisplayName(
   const customName = (source.customName ?? '').trim()
   if (customName) return customName
   const theme = (source.theme ?? '').trim()
-  const lead = theme || source.series
-  const parts = [lead, source.category, source.role].filter(Boolean)
+  const parts = [theme, source.category, source.role].filter(Boolean)
   const style = (source.style ?? '').trim()
   return `${parts.join(' · ')}${style ? `（${style}）` : ''}`
 }

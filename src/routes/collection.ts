@@ -7,13 +7,13 @@ import {
   inventoryItems,
   ips,
   personalCollectionStocks,
-  series as seriesTable,
   themes as themesTable
 } from '../db/schema.js'
 import { notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { getCollectionOrderBy } from '../lib/sorting.js'
 import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
+import { getCategoryDescendantIdsByName } from '../lib/categories.js'
 import { requireMenu } from '../plugins/auth.js'
 
 const requireCollectionMenu = requireMenu('menu:collection')
@@ -33,9 +33,8 @@ const collectionQuerySchema = z.object({
   ip: z.string().trim().optional(),
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
-  series: z.string().trim().optional(),
   theme: z.string().trim().optional(),
-  sortBy: z.enum(['category', 'series', 'theme', 'quantity']).optional(),
+  sortBy: z.enum(['category', 'theme', 'quantity']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
@@ -77,12 +76,11 @@ const batchUpdateCollectionNoteSchema = collectionIdsSchema.extend({
 
 type ValueStatRow = { name: string; value: number; quantity: number; skuCount: number }
 
-/** 按 IP、品类、款型、主题、角色汇总货值：数量 × 单价后降序排列 */
+/** 按 IP、品类、主题、角色汇总货值：数量 × 单价后降序排列 */
 function aggregateValueStats(
   rows: Array<{
     ip: string
     category: string
-    series: string | null
     theme: string | null
     role: string
     price: number
@@ -91,7 +89,6 @@ function aggregateValueStats(
 ) {
   const ipMap = new Map<string, ValueStatRow>()
   const categoryMap = new Map<string, ValueStatRow>()
-  const seriesMap = new Map<string, ValueStatRow>()
   const themeMap = new Map<string, ValueStatRow>()
   const roleMap = new Map<string, ValueStatRow>()
   const add = (map: Map<string, ValueStatRow>, name: string, value: number, quantity: number) => {
@@ -106,7 +103,6 @@ function aggregateValueStats(
     const value = Number(row.price || 0) * quantity
     add(ipMap, row.ip || '未分类 IP', value, quantity)
     add(categoryMap, row.category || '未分类品类', value, quantity)
-    add(seriesMap, row.series || '未分类款型', value, quantity)
     add(themeMap, row.theme || '未分类主题', value, quantity)
     add(roleMap, row.role || '未标注角色', value, quantity)
   }
@@ -116,7 +112,6 @@ function aggregateValueStats(
       .sort((a, b) => b.value - a.value || b.quantity - a.quantity || a.name.localeCompare(b.name))
   const byIp = sortList(ipMap)
   const byCategory = sortList(categoryMap)
-  const bySeries = sortList(seriesMap)
   const byTheme = sortList(themeMap)
   const byRole = sortList(roleMap)
   const totalValue = byIp.reduce((sum, row) => sum + row.value, 0)
@@ -124,7 +119,6 @@ function aggregateValueStats(
     totalValue: Math.round(totalValue * 100) / 100,
     byIp,
     byCategory,
-    bySeries,
     byTheme,
     byRole
   }
@@ -155,7 +149,6 @@ function collectionBaseQuery() {
       archiveNote: inventoryItems.note,
       ip: ips.name,
       category: categories.name,
-      series: seriesTable.name,
       theme: themesTable.name,
       style: inventoryItems.style,
       customName: inventoryItems.customName
@@ -164,7 +157,6 @@ function collectionBaseQuery() {
     .innerJoin(inventoryItems, eq(personalCollectionStocks.inventoryItemId, inventoryItems.id))
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
-    .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
     .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
 }
 
@@ -191,7 +183,6 @@ function buildCollectionConditions(
     conditions.push(sql`(
       lower(${inventoryItems.sku}) like ${like}
       or lower(${categories.name}) like ${like}
-      or lower(coalesce(${seriesTable.name}, '')) like ${like}
       or lower(coalesce(${themesTable.name}, '')) like ${like}
       or lower(coalesce(${inventoryItems.customName}, '')) like ${like}
       or lower(${personalCollectionStocks.note}) like ${like}
@@ -206,24 +197,10 @@ function buildCollectionConditions(
   }
   if (query.ip) conditions.push(eq(ips.name, query.ip))
   if (query.category) {
-    const categoryRow = db
-      .select({ id: categories.id })
-      .from(categories)
-      .where(eq(categories.name, query.category))
-      .get()
-    const childIds = categoryRow
-      ? (db
-          .select({ id: categories.id })
-          .from(categories)
-          .where(eq(categories.parentId, categoryRow.id))
-          .all()
-          .map((row) => row.id) as number[])
-      : []
-    if (childIds.length > 0) conditions.push(inArray(categories.id, childIds))
-    else if (categoryRow) conditions.push(eq(categories.id, categoryRow.id))
+    const categoryIds = getCategoryDescendantIdsByName(query.category)
+    if (categoryIds) conditions.push(inArray(categories.id, categoryIds))
     else conditions.push(eq(categories.name, query.category))
   }
-  if (query.series) conditions.push(eq(seriesTable.name, query.series))
   if (query.theme) conditions.push(eq(themesTable.name, query.theme))
   if (query.role) {
     conditions.push(sql`exists (
@@ -256,7 +233,6 @@ export async function collectionRoutes(app: FastifyInstance) {
       .innerJoin(inventoryItems, eq(personalCollectionStocks.inventoryItemId, inventoryItems.id))
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
-      .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
       .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
       .where(where)
       .get()
@@ -298,7 +274,7 @@ export async function collectionRoutes(app: FastifyInstance) {
     }
   )
 
-  /** 当前账号个人库存的货值统计：按筛选后的品类 / 款型 / 主题 / 角色汇总 */
+  /** 当前账号个人库存的货值统计：按筛选后的品类 / 主题 / 角色汇总 */
   app.get(
     '/api/collection/value-stats',
     { preHandler: requireCollectionMenu },
@@ -312,7 +288,6 @@ export async function collectionRoutes(app: FastifyInstance) {
           rows.map((row) => ({
             ip: row.ip,
             category: row.category,
-            series: row.series,
             theme: row.theme,
             role: row.role,
             price: Number(row.price),

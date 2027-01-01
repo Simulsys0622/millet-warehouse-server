@@ -6,7 +6,6 @@ import {
   inventoryItems,
   inventorySaleStocks,
   personalCollectionStocks,
-  series as seriesTable,
   themes as themesTable
 } from '../db/schema.js'
 
@@ -16,8 +15,8 @@ import {
  */
 
 export type SortOrder = 'asc' | 'desc'
-export type InventorySortField = 'category' | 'series' | 'theme' | 'price' | 'stock' | 'status'
-export type CollectionSortField = 'category' | 'series' | 'theme' | 'quantity'
+export type InventorySortField = 'category' | 'theme' | 'price' | 'stock' | 'status'
+export type CollectionSortField = 'category' | 'theme' | 'quantity'
 
 /**
  * 品类排序：按后台维护的 sort_order 顺序展示；reverse=true 时反向展示。
@@ -26,29 +25,6 @@ export type CollectionSortField = 'category' | 'series' | 'theme' | 'quantity'
 function getCategoryOrderBy(reverse: boolean): SQL[] {
   const direction = reverse ? desc : asc
   return [direction(categories.sortOrder), direction(categories.name)]
-}
-
-/**
- * 系列排序：按后台维护的 sort_order 升序排列，无系列的商品始终排在最后。
- */
-export function getSeriesOrderBy(): SQL[] {
-  return [
-    sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
-    asc(seriesTable.sortOrder),
-    asc(seriesTable.id)
-  ]
-}
-
-/**
- * 按款型字段排序：无款型始终最后；降序（默认）按后台维护顺序，升序反向。
- */
-function getSeriesFieldOrderBy(reverse: boolean): SQL[] {
-  const direction = reverse ? desc : asc
-  return [
-    sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
-    direction(seriesTable.sortOrder),
-    direction(seriesTable.id)
-  ]
 }
 
 /**
@@ -89,16 +65,11 @@ export function getCharacterOrderBy(): SQL[] {
 }
 
 /**
- * 商品列表统一兜底顺序：品类（维护顺序）→ 角色（版本倒序）→ 系列（维护顺序）→ 商品 ID 倒序。
+ * 商品列表统一兜底顺序：品类（维护顺序）→ 角色（版本倒序）→ 商品 ID 倒序。
  * 所有按数值/状态等字段排序时，值相同的商品都用这套顺序兜底。
  */
 export function getProductTieBreaker(): SQL[] {
-  return [
-    ...getCategoryOrderBy(false),
-    ...getCharacterOrderBy(),
-    ...getSeriesOrderBy(),
-    desc(inventoryItems.id)
-  ]
+  return [...getCategoryOrderBy(false), ...getCharacterOrderBy(), desc(inventoryItems.id)]
 }
 
 /** 周边档案 / 周边管理的固定顺序：与商品统一兜底顺序一致 */
@@ -118,15 +89,6 @@ export function getInventoryOrderBy(query: {
     return [
       ...getCategoryOrderBy(reverse),
       ...getCharacterOrderBy(),
-      ...getSeriesOrderBy(),
-      desc(inventoryItems.id)
-    ]
-  }
-  if (sortBy === 'series') {
-    return [
-      ...getSeriesFieldOrderBy(reverse),
-      ...getCharacterOrderBy(),
-      ...getCategoryOrderBy(false),
       desc(inventoryItems.id)
     ]
   }
@@ -135,7 +97,6 @@ export function getInventoryOrderBy(query: {
       ...getThemeFieldOrderBy(reverse),
       ...getCharacterOrderBy(),
       ...getCategoryOrderBy(false),
-      ...getSeriesOrderBy(),
       desc(inventoryItems.id)
     ]
   }
@@ -161,15 +122,6 @@ export function getCollectionOrderBy(query: {
     return [
       ...getCategoryOrderBy(reverse),
       ...getCharacterOrderBy(),
-      ...getSeriesOrderBy(),
-      desc(personalCollectionStocks.inventoryItemId)
-    ]
-  }
-  if (sortBy === 'series') {
-    return [
-      ...getSeriesFieldOrderBy(reverse),
-      ...getCharacterOrderBy(),
-      ...getCategoryOrderBy(false),
       desc(personalCollectionStocks.inventoryItemId)
     ]
   }
@@ -178,7 +130,6 @@ export function getCollectionOrderBy(query: {
       ...getThemeFieldOrderBy(reverse),
       ...getCharacterOrderBy(),
       ...getCategoryOrderBy(false),
-      ...getSeriesOrderBy(),
       desc(personalCollectionStocks.inventoryItemId)
     ]
   }
@@ -187,7 +138,6 @@ export function getCollectionOrderBy(query: {
     quantityDirection(personalCollectionStocks.quantity),
     ...getCategoryOrderBy(false),
     ...getCharacterOrderBy(),
-    ...getSeriesOrderBy(),
     desc(personalCollectionStocks.inventoryItemId)
   ]
 }

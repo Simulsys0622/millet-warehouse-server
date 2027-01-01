@@ -1,16 +1,15 @@
 /**
  * 库存示例数据：《鸣潮》16 款官方周边，与 uploads/merch 中的图片一一对应
- * ip / category / series 为名称（入库时分别映射到 ips / categories / series 表）
+ * ip / category 为名称（入库时分别映射到 ips / categories 表）
  * role 为角色名称字符串（入库时拆分写入 characters 与 inventory_item_characters）
  * imageUrl 指向服务器静态图片目录 /images/merch/，由 Nginx 托管
- * series 为空字符串表示该周边未归入任何系列
+
  */
 export interface SeedInventoryItem {
   id: string
   sku: string
   ip: string
   category: string
-  series: string
   role: string
   imageUrl: string
   price: number
@@ -31,7 +30,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GK-001',
     ip: '鸣潮',
     category: '工卡',
-    series: '',
     role: '莫宁',
     imageUrl: imageUrl('1798132169550-b8a020bf.webp'),
     price: 42,
@@ -46,7 +44,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GK-002',
     ip: '鸣潮',
     category: '工卡',
-    series: '',
     role: '千咲',
     imageUrl: imageUrl('1798132620784-789923c4.webp'),
     price: 42,
@@ -61,7 +58,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GK-003',
     ip: '鸣潮',
     category: '工卡',
-    series: '',
     role: '琳奈',
     imageUrl: imageUrl('1798133948943-ed0d5513.webp'),
     price: 42,
@@ -76,7 +72,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GK-004',
     ip: '鸣潮',
     category: '工卡',
-    series: '',
     role: '爱弥斯',
     imageUrl: imageUrl('1798134069623-c9294e1e.webp'),
     price: 42,
@@ -91,7 +86,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-BJ-001',
     ip: '鸣潮',
     category: '徽章',
-    series: '头像双闪',
     role: '莉莉',
     imageUrl: imageUrl('1798134488167-08842e47.webp'),
     price: 16,
@@ -106,7 +100,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-BJ-002',
     ip: '鸣潮',
     category: '徽章',
-    series: '鎏金浮影',
     role: '莉莉',
     imageUrl: imageUrl('1798135542414-410bbc5c.webp'),
     price: 16,
@@ -121,7 +114,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-LP-001',
     ip: '鸣潮',
     category: '亚克力立牌',
-    series: '',
     role: '莉莉',
     imageUrl: imageUrl('1798135874683-c9691272.webp'),
     price: 49,
@@ -136,7 +128,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-LP-002',
     ip: '鸣潮',
     category: '亚克力立牌',
-    series: '',
     role: '莉莉',
     imageUrl: imageUrl('1798135911759-7733ff5f.webp'),
     price: 69,
@@ -151,7 +142,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GJ-001',
     ip: '鸣潮',
     category: '亚克力摆件',
-    series: '',
     role: '莉莉',
     imageUrl: imageUrl('1798176852707-eeb8f4bb.webp'),
     price: 45,
@@ -166,7 +156,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GJ-002',
     ip: '鸣潮',
     category: '亚克力摆件',
-    series: '',
     role: '秧秧·玄翎',
     imageUrl: imageUrl('1798176983052-7b933a94.webp'),
     price: 45,
@@ -181,7 +170,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GJ-003',
     ip: '鸣潮',
     category: '亚克力摆件',
-    series: '',
     role: '穗穗',
     imageUrl: imageUrl('1798177566147-8165f16b.webp'),
     price: 45,
@@ -196,7 +184,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-GJ-004',
     ip: '鸣潮',
     category: '亚克力摆件',
-    series: '',
     role: '达妮娅',
     imageUrl: imageUrl('1798177655473-d4bd2608.webp'),
     price: 38,
@@ -211,7 +198,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-TZ-001',
     ip: '鸣潮',
     category: '套组',
-    series: '',
     role: '爱弥斯',
     imageUrl: imageUrl('1798177762674-9c05ee49.webp'),
     price: 239,
@@ -226,7 +212,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-BJ-003',
     ip: '鸣潮',
     category: '徽章',
-    series: '玄方万象',
     role: '心',
     imageUrl: imageUrl('1798179729523-0bd18758.webp'),
     price: 16,
@@ -241,7 +226,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-BJ-004',
     ip: '鸣潮',
     category: '徽章',
-    series: '玄方万象',
     role: '锁暝',
     imageUrl: imageUrl('1798179877559-72e6655f.webp'),
     price: 16,
@@ -256,7 +240,6 @@ export const seedInventory: SeedInventoryItem[] = [
     sku: 'WW-TZ-002',
     ip: '鸣潮',
     category: '套组',
-    series: '',
     role: '穗穗',
     imageUrl: imageUrl('1798180413171-0eb2da60.webp'),
     price: 179,

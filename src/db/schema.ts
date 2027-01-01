@@ -34,8 +34,8 @@ export const ips = sqliteTable('ips', {
 })
 
 /**
- * 品类：parent_id 自关联；当前全部为一级品类：
- * 吧唧 / 亚克力立牌 / 亚克力摆件 / 工卡 / 套组
+ * 品类：parent_id 自关联，最多三级：
+ * 一级分组 → 二级品类 → 三级款型（如 亚克力 → 亚克力立牌 → 编队立牌）
  */
 export const categories = sqliteTable('categories', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -63,7 +63,6 @@ export const characters = sqliteTable('characters', {
 
 /**
  * 主题：官方主题、活动或联动（如 琉光彩影、深空映像、玄方万象）
- * 与「系列」（跨主题的款型，如 编队立绘、头像双闪）拆成两个独立维度
  */
 export const themes = sqliteTable('themes', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -77,25 +76,8 @@ export const themes = sqliteTable('themes', {
   createdAt: text('created_at').notNull()
 })
 
-/**
- * 系列 / 款型：跨主题的商品线或画风系列（如 编队立绘、头像双闪、头像摆件）
- */
-export const series = sqliteTable('series', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  ipId: integer('ip_id')
-    .notNull()
-    .references(() => ips.id),
-  name: text('name').notNull(),
-  code: text('code').notNull().unique(),
-  partnerName: text('partner_name'),
-  releaseDate: text('release_date'),
-  sortOrder: integer('sort_order').notNull().default(0),
-  isActive: integer('is_active').notNull().default(1),
-  createdAt: text('created_at').notNull()
-})
-
 /** 二次元周边库存台账 */
-/** 周边档案（全账号共享）：图片、IP、角色、品类、系列、售价与售卖状态 */
+/** 周边档案（全账号共享）：图片、IP、角色、品类、主题、售价与售卖状态 */
 export const inventoryItems = sqliteTable('inventory_items', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   ipId: integer('ip_id')
@@ -104,12 +86,11 @@ export const inventoryItems = sqliteTable('inventory_items', {
   categoryId: integer('category_id')
     .notNull()
     .references(() => categories.id),
-  seriesId: integer('series_id').references(() => series.id),
   /** 所属主题（选填，如 琉光彩影、深空映像） */
   themeId: integer('theme_id').references(() => themes.id),
   /** 款式（选填，用于区分同系列同角色的不同版本） */
   style: text('style').notNull().default(''),
-  /** 自定义商品名称（选填）；为空时按「款型 · 品类 · 角色（款式）」自动生成 */
+  /** 自定义商品名称（选填）；为空时按「主题 · 品类 · 角色（款式）」自动生成 */
   customName: text('custom_name').notNull().default(''),
   sku: text('sku').notNull().unique(),
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
@@ -229,7 +210,6 @@ export type UserRow = typeof users.$inferSelect
 export type IpRow = typeof ips.$inferSelect
 export type CategoryRow = typeof categories.$inferSelect
 export type CharacterRow = typeof characters.$inferSelect
-export type SeriesRow = typeof series.$inferSelect
 export type ThemeRow = typeof themes.$inferSelect
 export type InventoryRow = typeof inventoryItems.$inferSelect
 export type NewInventoryRow = typeof inventoryItems.$inferInsert

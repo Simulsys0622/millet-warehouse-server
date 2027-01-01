@@ -114,20 +114,6 @@ const OBSOLETE_CATEGORY_CODES = [
   'stationery'
 ]
 
-/** 初始系列种子（仅全新数据库首次启动时写入；示例数据仅鸣潮） */
-const DEFAULT_SERIES: Array<{
-  code: string
-  name: string
-  partnerName?: string
-  sortOrder: number
-}> = [
-  { code: 'WW-DEEP-SPACE', name: '深空映像', sortOrder: 2 },
-  { code: 'WW-AVATAR-DOUBLE-FLASH', name: '头像双闪', sortOrder: 11 },
-  { code: 'WW-GILDED-SHADOW', name: '鎏金浮影', sortOrder: 12 },
-  { code: 'WW-XUANFANG', name: '玄方万象', sortOrder: 14 },
-  { code: 'WW-STAR-ECHO', name: '星海回响', sortOrder: 15 }
-]
-
 const createUsersTableSql = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -193,25 +179,11 @@ CREATE TABLE IF NOT EXISTS themes (
   created_at TEXT NOT NULL
 );`
 
-const createSeriesTableSql = `
-CREATE TABLE IF NOT EXISTS series (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ip_id INTEGER NOT NULL REFERENCES ips(id),
-  name TEXT NOT NULL,
-  code TEXT NOT NULL UNIQUE,
-  partner_name TEXT,
-  release_date TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  is_active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL
-);`
-
 const createInventoryTableSql = (tableName = 'inventory_items') => `
 CREATE TABLE IF NOT EXISTS ${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   category_id INTEGER NOT NULL REFERENCES categories(id),
-  series_id INTEGER REFERENCES series(id),
   theme_id INTEGER REFERENCES themes(id),
   style TEXT NOT NULL DEFAULT '',
   custom_name TEXT NOT NULL DEFAULT '',
@@ -303,6 +275,14 @@ type SqliteColumn = { name: string; type: string }
 
 function getTableColumns(tableName: string): SqliteColumn[] {
   return sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as SqliteColumn[]
+}
+
+function hasTable(tableName: string): boolean {
+  return (
+    sqlite
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(tableName) !== undefined
+  )
 }
 
 function seedDefaultIps() {
@@ -429,6 +409,7 @@ function ensureInventoryThemeColumn() {
  * 3. 之前从深空映像 / 琉光彩影 / 玄方万象 / 鎏金浮影 并入「编队立绘」的立牌，补回原主题。
  */
 function migrateThemes() {
+  if (!hasTable('series')) return
   const now = new Date().toISOString()
   const insertTheme = sqlite.prepare(`
     INSERT INTO themes (ip_id, name, code, sort_order, is_active, created_at)
@@ -527,22 +508,6 @@ function getOrCreateLegacyCategoryId(name: string): number {
   return Number(result.lastInsertRowid)
 }
 
-function ensureDefaultSeries() {
-  const lingchaoId = getIpIdByName('鸣潮')
-  const selectByCode = sqlite.prepare('SELECT id FROM series WHERE code = ?')
-  const insert = sqlite.prepare(`
-    INSERT INTO series (ip_id, name, code, partner_name, release_date, sort_order, is_active, created_at)
-    VALUES (?, ?, ?, ?, NULL, ?, 1, ?)
-  `)
-  const now = new Date().toISOString()
-  for (const item of DEFAULT_SERIES) {
-    // 仅补充缺失的默认系列；已存在的系列保留后台自定义的名称、类型和排序
-    const existing = selectByCode.get(item.code) as { id: number } | undefined
-    if (existing) continue
-    insert.run(lingchaoId, item.name, item.code, item.partnerName ?? null, item.sortOrder, now)
-  }
-}
-
 /** 旧库 users 表可能没有 avatar_url 列，自动补列 */
 function ensureUsersAvatarColumn() {
   const columns = getTableColumns('users')
@@ -590,15 +555,6 @@ function ensureDefaultCharacters() {
       insert.run(mochaoId, character.name, character.version, character.sortOrder, now)
     }
   }
-}
-
-function getSeriesIdByName(name: string, ipId: number): number | null {
-  if (!name) return null
-  const row = sqlite
-    .prepare('SELECT id FROM series WHERE name = ? AND ip_id = ?')
-    .get(name, ipId) as { id: number } | undefined
-  // 示例库存里可能还引用着后来删掉的系列；全新库初始化时直接留空即可
-  return row?.id ?? null
 }
 
 function getOrCreateCharacterId(ipId: number, name: string): number {
@@ -656,10 +612,7 @@ function migrateInventorySchemaIfNeeded() {
 
   const names = columns.map((column) => column.name)
   const normalizedRelation =
-    names.includes('category_id') &&
-    names.includes('series_id') &&
-    !names.includes('category') &&
-    !names.includes('role')
+    names.includes('category_id') && !names.includes('category') && !names.includes('role')
 
   // 已经是规范化结构（带角色中间表），只是还留着要删除的旧字段：
   // 直接用 DROP COLUMN 删列，不能重建表，否则会破坏角色中间表的外键和关联。
@@ -696,8 +649,8 @@ function migrateInventorySchemaIfNeeded() {
     const ownerId = getDefaultOwnerUserId()
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, series_id, sku, price, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, sku, price, status, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const insertStock = sqlite.prepare(
       'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
@@ -709,11 +662,9 @@ function migrateInventorySchemaIfNeeded() {
         row.category_id ??
           getOrCreateLegacyCategoryId(String(row.category ?? '').trim() || '未分类')
       )
-      const seriesId = row.series_id == null ? null : Number(row.series_id)
       const result = insert.run(
         ipId,
         categoryId,
-        seriesId,
         row.sku,
         row.price,
         row.status,
@@ -1001,17 +952,15 @@ function migrateUsersRemoveEmail() {
 function insertSeedInventoryWithCharacters() {
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, series_id, sku, image_url, price, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, sku, image_url, price, status, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
     const categoryId = getCategoryIdByName(item.category)
-    const seriesId = getSeriesIdByName(item.series, ipId)
     const result = insert.run(
       ipId,
       categoryId,
-      seriesId,
       item.sku,
       item.imageUrl,
       item.price,
@@ -1074,6 +1023,7 @@ const THEME_SERIES_MERGE_INTO: Record<string, string> = {
 }
 
 function cleanupThemeNamedSeries() {
+  if (!hasTable('series')) return
   const seriesRows = sqlite
     .prepare('SELECT id, ip_id, name FROM series')
     .all() as Array<{ id: number; ip_id: number; name: string }>
@@ -1111,6 +1061,123 @@ function cleanupThemeNamedSeries() {
       deleteSeries.run(row.id)
     }
   })()
+}
+
+/** 按树的前序顺序重排所有品类 sortOrder，保证三级品类在列表中紧跟父级 */
+function reorderCategoriesPreOrder() {
+  const rows = sqlite
+    .prepare('SELECT id, parent_id, sort_order FROM categories ORDER BY sort_order, id')
+    .all() as Array<{ id: number; parent_id: number | null; sort_order: number }>
+  const rowIds = new Set(rows.map((row) => row.id))
+  const childrenByParent = new Map<number | null, Array<{ id: number; sort_order: number }>>()
+  for (const row of rows) {
+    const parentId = row.parent_id != null && rowIds.has(row.parent_id) ? row.parent_id : null
+    const list = childrenByParent.get(parentId) ?? []
+    list.push({ id: row.id, sort_order: row.sort_order })
+    childrenByParent.set(parentId, list)
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
+  }
+  const ordered: number[] = []
+  const visited = new Set<number>()
+  const walk = (parentId: number | null) => {
+    for (const child of childrenByParent.get(parentId) ?? []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      ordered.push(child.id)
+      walk(child.id)
+    }
+  }
+  walk(null)
+  for (const row of rows) {
+    if (visited.has(row.id)) continue
+    visited.add(row.id)
+    ordered.push(row.id)
+    walk(row.id)
+  }
+  const update = sqlite.prepare('UPDATE categories SET sort_order = ? WHERE id = ?')
+  sqlite.transaction(() => {
+    ordered.forEach((id, index) => update.run(index + 1, id))
+  })()
+}
+
+/**
+ * 一次性迁移：把独立 series（款型）下沉为 categories 的第三级。
+ * - 每个款型按其商品当前所属品类挂到对应品类下成为子品类；
+ * - 引用该款型的商品改为直接引用新的子品类；
+ * - 删除 inventory_items.series_id 列与 series 表。
+ */
+function migrateSeriesToCategories() {
+  const hasSeriesTable = hasTable('series')
+  const hasSeriesColumn = getTableColumns('inventory_items').some((column) => column.name === 'series_id')
+  if (!hasSeriesTable && !hasSeriesColumn) return
+
+  const now = new Date().toISOString()
+  if (hasSeriesTable && hasSeriesColumn) {
+    const seriesRows = sqlite
+      .prepare('SELECT id, name, code, sort_order, is_active, created_at FROM series ORDER BY sort_order, id')
+      .all() as Array<{
+      id: number
+      name: string
+      code: string
+      sort_order: number
+      is_active: number
+      created_at: string
+    }>
+    const findParent = sqlite.prepare(`
+      SELECT category_id AS categoryId
+      FROM inventory_items
+      WHERE series_id = ?
+      GROUP BY category_id
+      ORDER BY COUNT(*) DESC, category_id ASC
+      LIMIT 1
+    `)
+    const existsCode = sqlite.prepare('SELECT id FROM categories WHERE code = ?')
+    const existsChild = sqlite.prepare(
+      'SELECT id FROM categories WHERE parent_id = ? AND name = ? ORDER BY id LIMIT 1'
+    )
+    const insertCategory = sqlite.prepare(`
+      INSERT INTO categories (parent_id, name, code, sort_order, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    const moveItems = sqlite.prepare(
+      'UPDATE inventory_items SET category_id = ?, series_id = NULL WHERE series_id = ?'
+    )
+    sqlite.transaction(() => {
+      for (const row of seriesRows) {
+        const parent = findParent.get(row.id) as { categoryId: number } | undefined
+        if (!parent) continue
+        const existing = existsChild.get(parent.categoryId, row.name) as { id: number } | undefined
+        let targetId: number
+        if (existing) {
+          targetId = existing.id
+        } else {
+          let code = `series-${row.code}`
+          let suffix = 1
+          while (existsCode.get(code)) code = `series-${row.code}-${suffix++}`
+          const result = insertCategory.run(
+            parent.categoryId,
+            row.name,
+            code,
+            row.sort_order,
+            row.is_active,
+            row.created_at || now
+          )
+          targetId = Number(result.lastInsertRowid)
+        }
+        moveItems.run(targetId, row.id)
+      }
+    })()
+  }
+
+  if (hasSeriesColumn) {
+    sqlite.exec('ALTER TABLE inventory_items DROP COLUMN series_id')
+  }
+  if (hasSeriesTable) {
+    sqlite.exec('DROP TABLE series')
+  }
+  reorderCategoriesPreOrder()
 }
 
 /** 给旧库 inventory_items 补 style（款式）字段 */
@@ -1158,14 +1225,12 @@ export function initDatabase() {
   sqlite.exec(createIpsTableSql)
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
-  sqlite.exec(createSeriesTableSql)
   sqlite.exec(createThemesTableSql)
   seedDefaultIps()
   // 默认字典只在全新数据库首次启动时写入；用户删除/改过的数据不能在重启时被“复活”
   const isFreshDatabase = !hadInventoryTable
   if (isFreshDatabase) {
     ensureDefaultCategories()
-    ensureDefaultSeries()
   }
   migrateInventorySchemaIfNeeded()
   ensureInventoryStyleColumn()
@@ -1176,7 +1241,7 @@ export function initDatabase() {
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
   migrateThemes()
-  cleanupThemeNamedSeries()
+  migrateSeriesToCategories()
   sqlite.exec(createInventorySaleStocksTableSql)
   sqlite.exec(createPersonalCollectionStocksTableSql)
   migrateLegacyStocksToPersonalCollection(hadCollectionTable)
