@@ -19,12 +19,45 @@ export type InventorySortField = 'category' | 'theme' | 'price' | 'stock' | 'sta
 export type CollectionSortField = 'category' | 'theme' | 'quantity'
 
 /**
- * 品类排序：按后台维护的 sort_order 顺序展示；reverse=true 时反向展示。
+ * 商品所在的基础品类：如果当前品类是某个「仍直接挂商品」的品类的下级（即款型层级），
+ * 排序时归回父品类分组，保证同一个基础品类下的商品仍按原本的款型/品类逻辑排列。
+ */
+function getBaseCategoryIdSql(): SQL {
+  return sql`coalesce((
+    select p.id
+    from categories p
+    where p.id = ${categories.parentId}
+      and exists (
+        select 1 from inventory_items x where x.category_id = p.id
+      )
+    limit 1
+  ), ${categories.id})`
+}
+
+/**
+ * 基础品类排序：按基础品类的维护顺序展示；reverse=true 时反向展示。
  * 约定：表格「降序」（默认）对应后台维护顺序，「升序」对应反向。
  */
-function getCategoryOrderBy(reverse: boolean): SQL[] {
+function getBaseCategoryOrderBy(reverse: boolean): SQL[] {
   const direction = reverse ? desc : asc
-  return [direction(categories.sortOrder), direction(categories.name)]
+  const baseId = getBaseCategoryIdSql()
+  return [
+    direction(sql<number>`(select b.sort_order from categories b where b.id = ${baseId})`),
+    direction(sql<string>`(select b.name from categories b where b.id = ${baseId})`)
+  ]
+}
+
+/**
+ * 同一基础品类内的细分排序：具体款型（下级品类）在前，基础品类自身直接挂的商品在后；
+ * 款型之间按维护顺序排列。
+ */
+function getLeafCategoryOrderBy(): SQL[] {
+  const baseId = getBaseCategoryIdSql()
+  return [
+    sql<number>`case when ${categories.id} = ${baseId} then 1 else 0 end`,
+    asc(categories.sortOrder),
+    asc(categories.id)
+  ]
 }
 
 /**
@@ -65,11 +98,16 @@ export function getCharacterOrderBy(): SQL[] {
 }
 
 /**
- * 商品列表统一兜底顺序：品类（维护顺序）→ 角色（版本倒序）→ 商品 ID 倒序。
+ * 商品列表统一兜底顺序：基础品类（维护顺序）→ 角色（版本倒序）→ 款型/细分品类 → 商品 ID 倒序。
  * 所有按数值/状态等字段排序时，值相同的商品都用这套顺序兜底。
  */
 export function getProductTieBreaker(): SQL[] {
-  return [...getCategoryOrderBy(false), ...getCharacterOrderBy(), desc(inventoryItems.id)]
+  return [
+    ...getBaseCategoryOrderBy(false),
+    ...getCharacterOrderBy(),
+    ...getLeafCategoryOrderBy(),
+    desc(inventoryItems.id)
+  ]
 }
 
 /** 周边档案 / 周边管理的固定顺序：与商品统一兜底顺序一致 */
@@ -87,8 +125,9 @@ export function getInventoryOrderBy(query: {
   const reverse = query.sortOrder === 'asc'
   if (sortBy === 'category') {
     return [
-      ...getCategoryOrderBy(reverse),
+      ...getBaseCategoryOrderBy(reverse),
       ...getCharacterOrderBy(),
+      ...getLeafCategoryOrderBy(),
       desc(inventoryItems.id)
     ]
   }
@@ -96,7 +135,8 @@ export function getInventoryOrderBy(query: {
     return [
       ...getThemeFieldOrderBy(reverse),
       ...getCharacterOrderBy(),
-      ...getCategoryOrderBy(false),
+      ...getBaseCategoryOrderBy(false),
+      ...getLeafCategoryOrderBy(),
       desc(inventoryItems.id)
     ]
   }
@@ -120,8 +160,9 @@ export function getCollectionOrderBy(query: {
   const reverse = query.sortOrder === 'asc'
   if (sortBy === 'category') {
     return [
-      ...getCategoryOrderBy(reverse),
+      ...getBaseCategoryOrderBy(reverse),
       ...getCharacterOrderBy(),
+      ...getLeafCategoryOrderBy(),
       desc(personalCollectionStocks.inventoryItemId)
     ]
   }
@@ -129,15 +170,17 @@ export function getCollectionOrderBy(query: {
     return [
       ...getThemeFieldOrderBy(reverse),
       ...getCharacterOrderBy(),
-      ...getCategoryOrderBy(false),
+      ...getBaseCategoryOrderBy(false),
+      ...getLeafCategoryOrderBy(),
       desc(personalCollectionStocks.inventoryItemId)
     ]
   }
   const quantityDirection = query.sortOrder === 'asc' ? asc : desc
   return [
     quantityDirection(personalCollectionStocks.quantity),
-    ...getCategoryOrderBy(false),
+    ...getBaseCategoryOrderBy(false),
     ...getCharacterOrderBy(),
+    ...getLeafCategoryOrderBy(),
     desc(personalCollectionStocks.inventoryItemId)
   ]
 }
