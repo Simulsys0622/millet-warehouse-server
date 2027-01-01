@@ -31,19 +31,73 @@ export const db = drizzle(sqlite)
 const DEFAULT_IPS = ['鸣潮', '明日方舟']
 const UNCATEGORIZED_IP = '未分类'
 
-/** 当前品类：吧唧为通用徽章品类，亚克力立牌 / 亚克力摆件 / 工卡 / 套组均为独立一级品类 */
+/**
+ * 品类：
+ * - 一级品类为分组（徽章 / 亚克力 / 纸品 / 挂件配饰 / 礼盒套组 / 毛绒包袋 / 其他周边）
+ * - 二级品类为商品实际挂接的具体品类（吧唧 / 亚克力立牌 / 色纸 …）
+ */
 const DEFAULT_CATEGORIES: Array<{
   code: string
   name: string
   parentCode: string | null
   sortOrder: number
 }> = [
-  { code: 'badge', name: '吧唧', parentCode: null, sortOrder: 1 },
-  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: null, sortOrder: 3 },
-  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: null, sortOrder: 4 },
-  { code: 'work-card', name: '工卡', parentCode: null, sortOrder: 5 },
-  { code: 'bundle', name: '套组', parentCode: null, sortOrder: 6 }
+  { code: 'category-badges', name: '徽章', parentCode: null, sortOrder: 1 },
+  { code: 'category-acrylic', name: '亚克力', parentCode: null, sortOrder: 2 },
+  { code: 'category-paper', name: '纸品', parentCode: null, sortOrder: 3 },
+  { code: 'category-accessories', name: '挂件配饰', parentCode: null, sortOrder: 4 },
+  { code: 'category-sets', name: '礼盒套组', parentCode: null, sortOrder: 5 },
+  { code: 'category-plush-bags', name: '毛绒包袋', parentCode: null, sortOrder: 6 },
+  { code: 'category-others', name: '其他周边', parentCode: null, sortOrder: 7 },
+  { code: 'acrylic-standee', name: '亚克力立牌', parentCode: 'category-acrylic', sortOrder: 11 },
+  { code: 'acrylic-ornament', name: '亚克力摆件', parentCode: 'category-acrylic', sortOrder: 12 },
+  { code: 'work-card', name: '工卡', parentCode: 'category-accessories', sortOrder: 13 },
+  { code: 'bundle', name: '套组', parentCode: 'category-sets', sortOrder: 14 }
 ]
+
+/** 现有二级品类归入一级分组的映射（按名称） */
+const CATEGORY_PARENT_MAP: Record<string, string> = {
+  亚克力立牌: 'category-acrylic',
+  亚克力摆件: 'category-acrylic',
+  亚克力挂件: 'category-acrylic',
+  亚克力砖: 'category-acrylic',
+  立绘立牌: 'category-acrylic',
+  色纸: 'category-paper',
+  明信片: 'category-paper',
+  拍立得: 'category-paper',
+  透卡: 'category-paper',
+  贴纸: 'category-paper',
+  纸夹相卡: 'category-paper',
+  收藏卡: 'category-paper',
+  抽拉卡: 'category-paper',
+  镭射票: 'category-paper',
+  海报: 'category-paper',
+  便利贴: 'category-paper',
+  工卡: 'category-accessories',
+  织标挂件: 'category-accessories',
+  项链: 'category-accessories',
+  礼盒: 'category-sets',
+  套组: 'category-sets',
+  毛绒玩偶: 'category-plush-bags',
+  果冻包: 'category-plush-bags',
+  帆布包: 'category-plush-bags',
+  手办: 'category-others',
+  CD专辑: 'category-others',
+  陶瓷杯: 'category-others',
+  冰箱贴: 'category-others',
+  鼠标垫: 'category-others',
+  装饰画: 'category-others',
+  纪念币: 'category-others'
+}
+
+/** 这些是跨主题的产品线/款型，不能当作官方主题复制到 themes，也不能在主题清理时被删掉 */
+const PRODUCT_LINE_SERIES_NAMES = new Set([
+  '编队立绘',
+  '编队立牌',
+  '头像双闪',
+  '主题双闪',
+  '头像摆件'
+])
 
 /** 已经被新品类替换掉的旧默认品类 code（只清理没被商品引用的） */
 const OBSOLETE_CATEGORY_CODES = [
@@ -127,6 +181,17 @@ CREATE TABLE IF NOT EXISTS characters (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_ip_name ON characters(ip_id, name);`
 
+const createThemesTableSql = `
+CREATE TABLE IF NOT EXISTS themes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip_id INTEGER NOT NULL REFERENCES ips(id),
+  name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);`
+
 const createSeriesTableSql = `
 CREATE TABLE IF NOT EXISTS series (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,7 +211,9 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   ip_id INTEGER NOT NULL REFERENCES ips(id),
   category_id INTEGER NOT NULL REFERENCES categories(id),
   series_id INTEGER REFERENCES series(id),
+  theme_id INTEGER REFERENCES themes(id),
   style TEXT NOT NULL DEFAULT '',
+  custom_name TEXT NOT NULL DEFAULT '',
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
@@ -297,20 +364,143 @@ function pruneObsoleteCategories() {
     .run(...OBSOLETE_CATEGORY_CODES)
 }
 
-/** 把历史上挂在「头像吧唧 / 特殊吧唧」下的商品统一归到通用「吧唧」品类 */
+/** 把历史上的「吧唧 / 头像吧唧 / 特殊吧唧」商品统一归到「徽章」品类，并删除旧的吧唧品类 */
 function migrateLegacyBadgeCategories() {
   const target = sqlite
-    .prepare("SELECT id FROM categories WHERE code = 'badge'")
+    .prepare("SELECT id FROM categories WHERE code = 'category-badges'")
     .get() as { id: number } | undefined
   if (!target) return
   const oldRows = sqlite
-    .prepare("SELECT id FROM categories WHERE code IN ('avatar-badge', 'badge-special')")
+    .prepare("SELECT id FROM categories WHERE code IN ('badge', 'avatar-badge', 'badge-special')")
     .all() as Array<{ id: number }>
   if (oldRows.length === 0) return
   const move = sqlite.prepare('UPDATE inventory_items SET category_id = ? WHERE category_id = ?')
+  const remove = sqlite.prepare('DELETE FROM categories WHERE id = ?')
   sqlite.transaction(() => {
-    for (const row of oldRows) move.run(target.id, row.id)
+    for (const row of oldRows) {
+      if (row.id === target.id) continue
+      move.run(target.id, row.id)
+      remove.run(row.id)
+    }
   })()
+}
+
+/** 补齐一级分组品类，并把尚未归组的二级品类按名称挂到对应一级分组下 */
+function ensureCategoryHierarchy() {
+  const now = new Date().toISOString()
+  const selectByCode = sqlite.prepare('SELECT id FROM categories WHERE code = ?')
+  const insert = sqlite.prepare(
+    'INSERT INTO categories (parent_id, name, code, sort_order, is_active, created_at) VALUES (NULL, ?, ?, ?, 1, ?)'
+  )
+  const parentCodeIds = new Map<string, number>()
+  for (const item of DEFAULT_CATEGORIES.filter((c) => c.parentCode === null)) {
+    const existing = selectByCode.get(item.code) as { id: number } | undefined
+    if (existing) {
+      parentCodeIds.set(item.code, existing.id)
+    } else {
+      const result = insert.run(item.name, item.code, item.sortOrder, now)
+      parentCodeIds.set(item.code, Number(result.lastInsertRowid))
+    }
+  }
+  const selectByName = sqlite.prepare('SELECT id FROM categories WHERE name = ?')
+  const updateParent = sqlite.prepare(
+    'UPDATE categories SET parent_id = ? WHERE id = ? AND parent_id IS NULL'
+  )
+  for (const [name, parentCode] of Object.entries(CATEGORY_PARENT_MAP)) {
+    const parentId = parentCodeIds.get(parentCode)
+    const row = selectByName.get(name) as { id: number } | undefined
+    if (parentId != null && row) updateParent.run(parentId, row.id)
+  }
+}
+
+/** 旧库 inventory_items 可能没有 theme_id 列，自动补列 */
+function ensureInventoryThemeColumn() {
+  const columns = getTableColumns('inventory_items')
+  if (columns.length > 0 && !columns.some((column) => column.name === 'theme_id')) {
+    sqlite.exec('ALTER TABLE inventory_items ADD COLUMN theme_id INTEGER REFERENCES themes(id)')
+  }
+}
+
+/**
+ * 初始化主题字典并迁移历史数据：
+ * 1. 旧系列的每个名称都先建一个同名主题，避免历史主题信息丢失；
+ * 2. 已有商品若还没有主题，则把原来的 series 名称填入 theme；
+ * 3. 之前从深空映像 / 琉光彩影 / 玄方万象 / 鎏金浮影 并入「编队立绘」的立牌，补回原主题。
+ */
+function migrateThemes() {
+  const now = new Date().toISOString()
+  const insertTheme = sqlite.prepare(`
+    INSERT INTO themes (ip_id, name, code, sort_order, is_active, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `)
+  const existsThemeCode = sqlite.prepare('SELECT id FROM themes WHERE code = ?')
+  const existsThemeName = sqlite.prepare('SELECT id FROM themes WHERE ip_id = ? AND name = ?')
+  const seriesRows = sqlite
+    .prepare('SELECT id, ip_id, name, code, sort_order, is_active, created_at FROM series')
+    .all() as Array<{
+    id: number
+    ip_id: number
+    name: string
+    code: string
+    sort_order: number
+    is_active: number
+    created_at: string
+  }>
+  const themeIdBySeriesId = new Map<number, number>()
+  for (const row of seriesRows) {
+    if (PRODUCT_LINE_SERIES_NAMES.has(row.name)) continue
+    let theme = existsThemeName.get(row.ip_id, row.name) as { id: number } | undefined
+    if (!theme) {
+      const code = `theme-${row.code}`
+      if (!existsThemeCode.get(code)) {
+        const res = insertTheme.run(row.ip_id, row.name, code, row.sort_order, row.is_active, row.created_at || now)
+        theme = { id: Number(res.lastInsertRowid) }
+      } else {
+        theme = sqlite.prepare('SELECT id FROM themes WHERE code = ?').get(code) as { id: number } | undefined
+      }
+    }
+    if (theme) themeIdBySeriesId.set(row.id, theme.id)
+  }
+
+  // 已有商品：未设置主题的先用当前系列同名主题保住原信息
+  const updateFromSeries = sqlite.prepare(`
+    UPDATE inventory_items
+    SET theme_id = (
+      SELECT th.id FROM themes th
+      WHERE th.ip_id = inventory_items.ip_id
+        AND th.name = (
+          SELECT s.name FROM series s WHERE s.id = inventory_items.series_id
+        )
+      LIMIT 1
+    )
+    WHERE theme_id IS NULL AND series_id IS NOT NULL
+  `)
+  updateFromSeries.run()
+
+  // 之前并入编队立绘的立牌：补回原官方主题
+  const movedThemeMap: Array<[string, number[]]> = [
+    ['深空映像', [84, 86, 87, 103, 104, 105, 106, 179, 180, 181]],
+    ['琉光彩影', [128, 129, 146, 147, 191, 587, 588, 589, 590, 591]],
+    ['玄方万象', [91, 92, 192, 193, 585, 586]],
+    ['鎏金浮影', [7]]
+  ]
+  const bianduiSeries = sqlite
+    .prepare(
+      "SELECT id FROM series WHERE name IN ('编队立牌', '编队立绘') AND ip_id = ? ORDER BY id LIMIT 1"
+    )
+    .get(getIpIdByName('鸣潮')) as { id: number } | undefined
+  if (bianduiSeries) {
+    const updateTheme = sqlite.prepare('UPDATE inventory_items SET theme_id = ? WHERE id = ? AND series_id = ?')
+    sqlite.transaction(() => {
+      for (const [themeName, ids] of movedThemeMap) {
+        const theme = sqlite
+          .prepare("SELECT id FROM themes WHERE name = ? AND ip_id = ?")
+          .get(themeName, getIpIdByName('鸣潮')) as { id: number } | undefined
+        if (!theme) continue
+        for (const id of ids) updateTheme.run(theme.id, id, bianduiSeries.id)
+      }
+    })()
+  }
 }
 
 function getCategoryIdByName(name: string): number {
@@ -869,11 +1059,72 @@ function migrateLegacyStocksToPersonalCollection(hadCollectionTable: boolean) {
   })()
 }
 
+/**
+ * 清理历史遗留的主题型「款型」：
+ * - 旧版曾把官方主题名复制进款型字典；主题名只应保留在主题字典，商品只挂主题；
+ * - 深空映像 / 琉光彩影 / 玄方万象 / 鎏金浮影 的吧唧实际属于「主题双闪」产品线，
+ *   合并到主题双闪款型，对应主题保留在主题字段。
+ */
+const THEME_SERIES_MERGE_INTO: Record<string, string> = {
+  深空映像: '主题双闪',
+  琉光彩影: '主题双闪',
+  玄方万象: '主题双闪',
+  鎏金浮影: '主题双闪'
+}
+
+function cleanupThemeNamedSeries() {
+  const seriesRows = sqlite
+    .prepare('SELECT id, ip_id, name FROM series')
+    .all() as Array<{ id: number; ip_id: number; name: string }>
+  if (seriesRows.length === 0) return
+
+  const findTheme = sqlite.prepare(
+    'SELECT id FROM themes WHERE ip_id = ? AND name = ? ORDER BY id LIMIT 1'
+  )
+  const findSeries = sqlite.prepare(
+    'SELECT id FROM series WHERE ip_id = ? AND name = ? ORDER BY id LIMIT 1'
+  )
+  const moveToProductLine = sqlite.prepare(
+    'UPDATE inventory_items SET series_id = ?, theme_id = COALESCE(theme_id, ?) WHERE series_id = ?'
+  )
+  const detachToThemeOnly = sqlite.prepare(
+    'UPDATE inventory_items SET series_id = NULL, theme_id = COALESCE(theme_id, ?) WHERE series_id = ?'
+  )
+  const deleteSeries = sqlite.prepare('DELETE FROM series WHERE id = ?')
+
+  sqlite.transaction(() => {
+    for (const row of seriesRows) {
+      if (PRODUCT_LINE_SERIES_NAMES.has(row.name)) continue
+      const theme = findTheme.get(row.ip_id, row.name) as { id: number } | undefined
+      if (!theme) continue
+
+      const targetName = THEME_SERIES_MERGE_INTO[row.name]
+      const target = targetName
+        ? (findSeries.get(row.ip_id, targetName) as { id: number } | undefined)
+        : undefined
+      if (target && target.id !== row.id) {
+        moveToProductLine.run(target.id, theme.id, row.id)
+      } else {
+        detachToThemeOnly.run(theme.id, row.id)
+      }
+      deleteSeries.run(row.id)
+    }
+  })()
+}
+
 /** 给旧库 inventory_items 补 style（款式）字段 */
 function ensureInventoryStyleColumn() {
   const columns = getTableColumns('inventory_items')
   if (columns.length > 0 && !columns.some((column) => column.name === 'style')) {
     sqlite.exec("ALTER TABLE inventory_items ADD COLUMN style TEXT NOT NULL DEFAULT ''")
+  }
+}
+
+/** 给旧库 inventory_items 补 custom_name（自定义商品名称）字段 */
+function ensureInventoryCustomNameColumn() {
+  const columns = getTableColumns('inventory_items')
+  if (columns.length > 0 && !columns.some((column) => column.name === 'custom_name')) {
+    sqlite.exec("ALTER TABLE inventory_items ADD COLUMN custom_name TEXT NOT NULL DEFAULT ''")
   }
 }
 
@@ -907,6 +1158,7 @@ export function initDatabase() {
   sqlite.exec(createCategoriesTableSql)
   sqlite.exec(createCharactersTableSql)
   sqlite.exec(createSeriesTableSql)
+  sqlite.exec(createThemesTableSql)
   seedDefaultIps()
   // 默认字典只在全新数据库首次启动时写入；用户删除/改过的数据不能在重启时被“复活”
   const isFreshDatabase = !hadInventoryTable
@@ -916,9 +1168,14 @@ export function initDatabase() {
   }
   migrateInventorySchemaIfNeeded()
   ensureInventoryStyleColumn()
+  ensureInventoryThemeColumn()
+  ensureInventoryCustomNameColumn()
   ensureInventoryStockTrackingColumn()
+  ensureCategoryHierarchy()
   migrateLegacyBadgeCategories()
   pruneObsoleteCategories()
+  migrateThemes()
+  cleanupThemeNamedSeries()
   sqlite.exec(createInventorySaleStocksTableSql)
   sqlite.exec(createPersonalCollectionStocksTableSql)
   migrateLegacyStocksToPersonalCollection(hadCollectionTable)

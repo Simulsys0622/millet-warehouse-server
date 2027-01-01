@@ -62,7 +62,23 @@ export const characters = sqliteTable('characters', {
 })
 
 /**
- * 系列 / 主题 / 联动
+ * 主题：官方主题、活动或联动（如 琉光彩影、深空映像、玄方万象）
+ * 与「系列」（跨主题的款型，如 编队立绘、头像双闪）拆成两个独立维度
+ */
+export const themes = sqliteTable('themes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  ipId: integer('ip_id')
+    .notNull()
+    .references(() => ips.id),
+  name: text('name').notNull(),
+  code: text('code').notNull().unique(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: integer('is_active').notNull().default(1),
+  createdAt: text('created_at').notNull()
+})
+
+/**
+ * 系列 / 款型：跨主题的商品线或画风系列（如 编队立绘、头像双闪、头像摆件）
  */
 export const series = sqliteTable('series', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -89,8 +105,12 @@ export const inventoryItems = sqliteTable('inventory_items', {
     .notNull()
     .references(() => categories.id),
   seriesId: integer('series_id').references(() => series.id),
+  /** 所属主题（选填，如 琉光彩影、深空映像） */
+  themeId: integer('theme_id').references(() => themes.id),
   /** 款式（选填，用于区分同系列同角色的不同版本） */
   style: text('style').notNull().default(''),
+  /** 自定义商品名称（选填）；为空时按「款型 · 品类 · 角色（款式）」自动生成 */
+  customName: text('custom_name').notNull().default(''),
   sku: text('sku').notNull().unique(),
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
   imageUrl: text('image_url').notNull().default(''),
@@ -210,5 +230,6 @@ export type IpRow = typeof ips.$inferSelect
 export type CategoryRow = typeof categories.$inferSelect
 export type CharacterRow = typeof characters.$inferSelect
 export type SeriesRow = typeof series.$inferSelect
+export type ThemeRow = typeof themes.$inferSelect
 export type InventoryRow = typeof inventoryItems.$inferSelect
 export type NewInventoryRow = typeof inventoryItems.$inferInsert

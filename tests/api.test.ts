@@ -78,7 +78,7 @@ async function createItem(name: string, stock: number) {
     token: adminToken,
     body: {
       ip: '鸣潮',
-      category: '吧唧',
+      category: '徽章',
       role: name,
       price: 12,
       stock,
@@ -191,7 +191,7 @@ test('权限：菜单权限与库存按钮权限按角色隔离校验', async ()
         token: editorToken,
         body: {
           ip: '鸣潮',
-          category: '吧唧',
+          category: '徽章',
           role: '',
           price: 10,
           stock: 1,
@@ -223,7 +223,7 @@ test('权限：菜单权限与库存按钮权限按角色隔离校验', async ()
         token: sellerToken,
         body: {
           ip: '鸣潮',
-          category: '吧唧',
+          category: '徽章',
           role: '',
           price: 10,
           stock: 1,
@@ -315,7 +315,7 @@ test('共享可出售库存：跨账号可见、售出扣减、撤销恢复与�
 test('新增周边查重：同 IP/系列/品类/角色/价格拒绝重复', async () => {
   const payload = {
     ip: '鸣潮',
-    category: '吧唧',
+    category: '徽章',
     role: '查重测试角色',
     price: 23,
     stock: 0,
@@ -397,7 +397,7 @@ test('批量一键入库：多选商品统一累加库存并校验权限', async
     valueStats.body.data.byCategory.reduce((sum: number, row: any) => sum + row.value, 0) <=
       valueStats.body.data.totalValue + 0.01
   )
-  assert.ok(valueStats.body.data.byCategory.some((row: any) => row.name === '吧唧'))
+  assert.ok(valueStats.body.data.byCategory.some((row: any) => row.name === '徽章'))
   assert.ok(
     valueStats.body.data.byRole.some((row: any) => row.name === '批量入库测试商品B' && row.value > 0)
   )
@@ -420,6 +420,196 @@ test('批量一键入库：多选商品统一累加库存并校验权限', async
     404
   )
   assert.equal((await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })).body.data.stock, 4)
+})
+
+test('批量修改周边：统一修改品类 / 款型 / 主题并支持清空与权限校验', async () => {
+  const itemA = await createItem('批量修改测试商品A', 1)
+  const itemB = await createItem('批量修改测试商品B', 1)
+  const ipsRes = await api('GET', '/api/ips', { token: adminToken })
+  const ip = ipsRes.body.data.find((row: any) => row.name === '鸣潮')
+  const seriesRes = await api('POST', '/api/series', {
+    token: adminToken,
+    body: { ipId: ip.id, name: '批量修改测试款型', sortOrder: 99 }
+  })
+  assert.equal(seriesRes.status, 200, seriesRes.body.msg)
+  const themeRes = await api('POST', '/api/themes', {
+    token: adminToken,
+    body: { ipId: ip.id, name: '批量修改测试主题', sortOrder: 99 }
+  })
+  assert.equal(themeRes.status, 200, themeRes.body.msg)
+  const categoryRes = await api('POST', '/api/categories', {
+    token: adminToken,
+    body: { name: '批量修改测试品类', parentId: null, sortOrder: 99 }
+  })
+  assert.equal(categoryRes.status, 200, categoryRes.body.msg)
+  const categoryName = '批量修改测试品类'
+
+  // 没有 merch:edit 权限不能批量修改
+  assert.equal(
+    (
+      await api('POST', '/api/merch/batch-update', {
+        token: sellerToken,
+        body: { ids: [itemA.id], category: categoryName }
+      })
+    ).status,
+    403
+  )
+
+  // 至少修改一项；不存在商品返回 404；一级分组不能作为商品品类
+  assert.equal(
+    (
+      await api('POST', '/api/merch/batch-update', {
+        token: adminToken,
+        body: { ids: [itemA.id, itemB.id] }
+      })
+    ).status,
+    400
+  )
+  assert.equal(
+    (
+      await api('POST', '/api/merch/batch-update', {
+        token: adminToken,
+        body: { ids: [itemA.id, 99999999], category: categoryName }
+      })
+    ).status,
+    404
+  )
+  assert.equal(
+    (
+      await api('POST', '/api/merch/batch-update', {
+        token: adminToken,
+        body: { ids: [itemA.id], category: '亚克力' }
+      })
+    ).status,
+    400
+  )
+
+  // 统一修改品类 / 款型 / 主题，重复 ID 只处理一次
+  const res = await api('POST', '/api/merch/batch-update', {
+    token: adminToken,
+    body: {
+      ids: [itemA.id, itemB.id, itemA.id],
+      category: categoryName,
+      seriesId: seriesRes.body.data.id,
+      themeId: themeRes.body.data.id
+    }
+  })
+  assert.equal(res.status, 200, res.body.msg)
+  assert.equal(res.body.data.length, 2)
+  for (const item of res.body.data) {
+    assert.equal(item.category, categoryName)
+    assert.equal(item.seriesId, seriesRes.body.data.id)
+    assert.equal(item.themeId, themeRes.body.data.id)
+  }
+  const updatedA = await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })
+  assert.equal(updatedA.body.data.series, '批量修改测试款型')
+  assert.equal(updatedA.body.data.theme, '批量修改测试主题')
+  assert.ok(updatedA.body.data.name.includes(`批量修改测试主题 · ${categoryName}`))
+
+  // 只传 null 可清空款型 / 主题；未传的品类保持不变
+  const clearedRes = await api('POST', '/api/merch/batch-update', {
+    token: adminToken,
+    body: { ids: [itemA.id, itemB.id], seriesId: null, themeId: null }
+  })
+  assert.equal(clearedRes.status, 200, clearedRes.body.msg)
+  const clearedA = await api('GET', `/api/inventory/${itemA.id}`, { token: adminToken })
+  assert.equal(clearedA.body.data.category, categoryName)
+  assert.equal(clearedA.body.data.seriesId, null)
+  assert.equal(clearedA.body.data.themeId, null)
+  assert.equal(clearedA.body.data.series, null)
+  assert.equal(clearedA.body.data.theme, null)
+})
+
+test('商品名称：支持自定义名称、留空恢复自动生成并可被关键词搜索', async () => {
+  const created = await api('POST', '/api/inventory', {
+    token: adminToken,
+    body: {
+      ip: '鸣潮',
+      category: '徽章',
+      role: '命名测试角色',
+      price: 15,
+      stock: 0,
+      status: 'on_sale',
+      note: '',
+      customName: '我的自定义周边'
+    }
+  })
+  assert.equal(created.status, 200, created.body.msg)
+  const id = created.body.data.id
+  assert.equal(created.body.data.name, '我的自定义周边')
+  assert.equal(created.body.data.customName, '我的自定义周边')
+
+  const basePayload = {
+    ip: '鸣潮',
+    category: '徽章',
+    role: '命名测试角色',
+    price: 15,
+    stock: 0,
+    status: 'on_sale',
+    note: ''
+  }
+
+  // 搜索自定义名称能命中
+  const customSearch = await api(
+    'GET',
+    `/api/merch?current=1&size=50&keyword=${encodeURIComponent('自定义周边')}`,
+    { token: adminToken }
+  )
+  assert.ok(customSearch.body.data.items.some((row: any) => row.id === id))
+
+  // 清空自定义名称后恢复自动生成，按角色也能搜到
+  const cleared = await api('PUT', `/api/inventory/${id}`, {
+    token: adminToken,
+    body: { ...basePayload, customName: '' }
+  })
+  assert.equal(cleared.status, 200, cleared.body.msg)
+  assert.equal(cleared.body.data.customName, '')
+  assert.ok(cleared.body.data.name.includes('徽章'))
+  assert.ok(cleared.body.data.name.includes('命名测试角色'))
+  const roleSearch = await api(
+    'GET',
+    `/api/merch?current=1&size=50&keyword=${encodeURIComponent('命名测试角色')}`,
+    { token: adminToken }
+  )
+  assert.ok(roleSearch.body.data.items.some((row: any) => row.id === id))
+
+  // 同时有主题和款型时，自动名称优先使用主题
+  const ipsRes = await api('GET', '/api/ips', { token: adminToken })
+  const ip = ipsRes.body.data.find((row: any) => row.name === '鸣潮')
+  const seriesRes = await api('POST', '/api/series', {
+    token: adminToken,
+    body: { ipId: ip.id, name: '命名测试款型', sortOrder: 98 }
+  })
+  assert.equal(seriesRes.status, 200, seriesRes.body.msg)
+  const themeRes = await api('POST', '/api/themes', {
+    token: adminToken,
+    body: { ipId: ip.id, name: '命名测试主题', sortOrder: 98 }
+  })
+  assert.equal(themeRes.status, 200, themeRes.body.msg)
+
+  const withBoth = await api('PUT', `/api/inventory/${id}`, {
+    token: adminToken,
+    body: {
+      ...basePayload,
+      customName: '',
+      seriesId: seriesRes.body.data.id,
+      themeId: themeRes.body.data.id
+    }
+  })
+  assert.equal(withBoth.status, 200, withBoth.body.msg)
+  assert.equal(withBoth.body.data.name, '命名测试主题 · 徽章 · 命名测试角色')
+
+  const onlySeries = await api('PUT', `/api/inventory/${id}`, {
+    token: adminToken,
+    body: {
+      ...basePayload,
+      customName: '',
+      seriesId: seriesRes.body.data.id,
+      themeId: null
+    }
+  })
+  assert.equal(onlySeries.status, 200, onlySeries.body.msg)
+  assert.equal(onlySeries.body.data.name, '命名测试款型 · 徽章 · 命名测试角色')
 })
 
 test('批量添加收藏：多选商品统一数量和备注，已存在时累加', async () => {
@@ -489,7 +679,7 @@ test('批量添加收藏：多选商品统一数量和备注，已存在时累�
   const stats = await api('GET', '/api/collection/value-stats', { token: staffBToken })
   assert.equal(stats.status, 200)
   assert.equal(stats.body.data.totalValue, (5 + 2) * 12)
-  const categoryStat = stats.body.data.byCategory.find((row: any) => row.name === '吧唧')
+  const categoryStat = stats.body.data.byCategory.find((row: any) => row.name === '徽章')
   assert.equal(categoryStat.value, (5 + 2) * 12)
   assert.equal(categoryStat.quantity, 7)
   assert.equal(categoryStat.skuCount, 2)

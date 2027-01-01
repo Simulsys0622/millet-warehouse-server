@@ -16,7 +16,8 @@ import {
   inventorySaleStocks,
   ips,
   personalCollectionStocks,
-  series as seriesTable
+  series as seriesTable,
+  themes as themesTable
 } from '../db/schema.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
@@ -44,8 +45,12 @@ const inventoryInputSchema = z.object({
   category: z.string().trim().min(1, '请选择商品品类').max(40, '品类名称过长'),
   /** 款式（选填）：用于区分同系列、同品类、同角色的不同版本 */
   style: z.string().trim().max(40, '款式最多 40 个字符').optional(),
-  /** 可选：系列 id；不传时新建为空，更新时保留原值 */
-  seriesId: z.number().int().positive('无效的系列').nullable().optional(),
+  /** 自定义商品名称（选填）；留空时按「款型 · 品类 · 角色（款式）」自动生成 */
+  customName: z.string().trim().max(80, '商品名称最多 80 个字符').optional(),
+  /** 可选：款型 id；不传时新建为空，更新时保留原值 */
+  seriesId: z.number().int().positive('无效的款型').nullable().optional(),
+  /** 可选：主题 id；不传时新建为空，更新时保留原值 */
+  themeId: z.number().int().positive('无效的主题').nullable().optional(),
   price: z.number().min(0, '售价不能小于 0').max(9999999, '售价过大'),
   stock: z.number().int('库存数量必须是整数').min(0, '库存数量不能小于 0'),
   status: z.enum(['on_sale', 'off_shelf']),
@@ -85,6 +90,27 @@ const batchStockInSchema = z.object({
     .max(99999, '单次入库数量过大')
 })
 
+const batchUpdateMerchSchema = z
+  .object({
+    ids: z
+      .array(
+        z
+          .number()
+          .int('无效的商品 ID')
+          .positive('无效的商品 ID')
+      )
+      .min(1, '请选择要修改的周边')
+      .max(200, '一次最多修改 200 款周边'),
+    category: z.string().trim().min(1, '品类名称不能为空').max(40, '品类名称过长').optional(),
+    seriesId: z.number().int().positive('无效的款型').nullable().optional(),
+    themeId: z.number().int().positive('无效的主题').nullable().optional()
+  })
+  .refine(
+    (value) =>
+      value.category !== undefined || value.seriesId !== undefined || value.themeId !== undefined,
+    { message: '请至少选择一项要修改的内容' }
+  )
+
 const merchPageQuerySchema = z.object({
   current: z.coerce.number().int().min(1).default(1),
   size: z.coerce.number().int().min(1).max(100).default(10),
@@ -93,6 +119,7 @@ const merchPageQuerySchema = z.object({
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
+  theme: z.string().trim().optional(),
   status: z.enum(['on_sale', 'off_shelf']).optional()
 })
 
@@ -104,6 +131,7 @@ const inventoryPageQuerySchema = z.object({
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
+  theme: z.string().trim().optional(),
   level: z.enum(['ok', 'out', 'off']).optional(),
   sortBy: z.enum(['category', 'price', 'stock', 'status']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
@@ -118,22 +146,31 @@ function baseQuery() {
       inInventory: sql<number>`coalesce(${inventorySaleStocks.inInventory}, 0)`,
       ip: ips.name,
       category: categories.name,
-      series: seriesTable.name
+      series: seriesTable.name,
+      theme: themesTable.name
     })
     .from(inventoryItems)
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+    .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
     .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
 }
 
 /**
- * 把角色关联拼成 `role` 文本，并用「系列 · 品类 · 角色」作为接口返回的 name；
- * 没有关联系列时退回「品类 · 角色」。
- * name 不再存数据库，改了品类或角色时自动跟着变。
+ * 把角色关联拼成 `role` 文本。
+ * 商品名称优先使用自定义名称；未填写时自动生成：
+ * 有主题时用「主题 · 品类 · 角色（款式）」，否则用「款型 · 品类 · 角色（款式）」。
  */
 function attachRoles<
-  T extends { id: number; category: string; series: string | null; style?: string | null }
+  T extends {
+    id: number
+    category: string
+    series: string | null
+    theme?: string | null
+    style?: string | null
+    customName?: string | null
+  }
 >(rows: T[]) {
   const map = new Map<number, string[]>()
   if (rows.length > 0) {
@@ -157,9 +194,13 @@ function attachRoles<
   }
   return rows.map((row) => {
     const role = (map.get(row.id) ?? []).join(' / ')
-    const parts = [row.series, row.category, role].filter(Boolean)
+    const theme = (row.theme ?? '').trim()
+    const lead = theme || row.series
+    const parts = [lead, row.category, role].filter(Boolean)
     const style = (row.style ?? '').trim()
-    return { ...row, role, name: `${parts.join(' · ')}${style ? `（${style}）` : ''}` }
+    const autoName = `${parts.join(' · ')}${style ? `（${style}）` : ''}`
+    const customName = (row.customName ?? '').trim()
+    return { ...row, role, name: customName || autoName }
   })
 }
 
@@ -237,18 +278,39 @@ type ArchiveFilters = {
   role?: string
   category?: string
   series?: string
+  theme?: string
 }
 
 /** 把列表筛选条件下推到 SQLite，避免先把全部档案加载到 Node.js */
 function buildArchiveConditions(query: ArchiveFilters): SQL[] {
   const conditions: SQL[] = []
   if (query.keyword) {
+    const keyword = query.keyword.toLowerCase()
     const displayName = sql`
-      coalesce(${seriesTable.name} || ' · ', '') ||
-      ${categories.name}
+      case
+        when trim(coalesce(${inventoryItems.customName}, '')) <> ''
+          then ${inventoryItems.customName}
+        else
+          coalesce(${seriesTable.name} || ' · ', '') ||
+          coalesce(${themesTable.name} || ' · ', '') ||
+          ${categories.name} || ' ' ||
+          coalesce(${inventoryItems.style}, '')
+      end
     `
-    const haystack = sql`lower(${displayName})`
-    conditions.push(sql`instr(${haystack}, lower(${query.keyword})) > 0`)
+    conditions.push(sql`(
+      instr(lower(${displayName}), ${keyword}) > 0
+      or (
+        trim(coalesce(${inventoryItems.customName}, '')) = ''
+        and exists (
+          select 1
+          from ${inventoryItemCharacters}
+          inner join ${characters}
+            on ${characters.id} = ${inventoryItemCharacters.characterId}
+          where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
+            and instr(lower(${characters.name}), ${keyword}) > 0
+        )
+      )
+    )`)
   }
   if (query.ip) conditions.push(eq(ips.name, query.ip))
   if (query.role) {
@@ -261,8 +323,27 @@ function buildArchiveConditions(query: ArchiveFilters): SQL[] {
         and ${characters.name} = ${query.role}
     )`)
   }
-  if (query.category) conditions.push(eq(categories.name, query.category))
+  if (query.category) {
+    // 选择一级分组时，把该分组下的所有二级品类一并查出来
+    const categoryRow = db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.name, query.category))
+      .get()
+    const childIds = categoryRow
+      ? (db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(eq(categories.parentId, categoryRow.id))
+          .all()
+          .map((row) => row.id) as number[])
+      : []
+    if (childIds.length > 0) conditions.push(inArray(categories.id, childIds))
+    else if (categoryRow) conditions.push(eq(categories.id, categoryRow.id))
+    else conditions.push(eq(categories.name, query.category))
+  }
   if (query.series) conditions.push(eq(seriesTable.name, query.series))
+  if (query.theme) conditions.push(eq(themesTable.name, query.theme))
   return conditions
 }
 
@@ -278,6 +359,11 @@ function getReferenceData() {
     .from(inventoryItems)
     .groupBy(inventoryItems.seriesId)
     .all()
+  const themeCountRows = db
+    .select({ themeId: inventoryItems.themeId, itemCount: sql<number>`count(*)` })
+    .from(inventoryItems)
+    .groupBy(inventoryItems.themeId)
+    .all()
   const categoryCountMap = new Map(
     categoryCountRows.map((row) => [row.categoryId, Number(row.itemCount)])
   )
@@ -285,6 +371,11 @@ function getReferenceData() {
     seriesCountRows
       .filter((row) => row.seriesId != null)
       .map((row) => [row.seriesId as number, Number(row.itemCount)])
+  )
+  const themeCountMap = new Map(
+    themeCountRows
+      .filter((row) => row.themeId != null)
+      .map((row) => [row.themeId as number, Number(row.itemCount)])
   )
 
   return {
@@ -295,6 +386,12 @@ function getReferenceData() {
       .orderBy(seriesTable.sortOrder, seriesTable.id)
       .all()
       .map((row) => ({ ...row, itemCount: seriesCountMap.get(row.id) ?? 0 })),
+    themes: db
+      .select()
+      .from(themesTable)
+      .orderBy(themesTable.sortOrder, themesTable.id)
+      .all()
+      .map((row) => ({ ...row, itemCount: themeCountMap.get(row.id) ?? 0 })),
     categories: db
       .select({
         id: categories.id,
@@ -372,8 +469,15 @@ function findCategoryByName(name: string) {
 
 function ensureSeriesExists(seriesId: number, ipId: number) {
   const row = db.select().from(seriesTable).where(eq(seriesTable.id, seriesId)).get()
-  if (!row) throw badRequest(`系列 ${seriesId} 不存在`)
-  if (row.ipId !== ipId) throw badRequest('所选系列不属于当前 IP')
+  if (!row) throw badRequest(`款型 ${seriesId} 不存在`)
+  if (row.ipId !== ipId) throw badRequest('所选款型不属于当前 IP')
+  return row.id
+}
+
+function ensureThemeExists(themeId: number, ipId: number) {
+  const row = db.select().from(themesTable).where(eq(themesTable.id, themeId)).get()
+  if (!row) throw badRequest(`主题 ${themeId} 不存在`)
+  if (row.ipId !== ipId) throw badRequest('所选主题不属于当前 IP')
   return row.id
 }
 
@@ -415,12 +519,22 @@ export async function inventoryRoutes(app: FastifyInstance) {
     return ok(reply, rows)
   })
 
-  /** 系列列表：含普通系列与联动系列 */
+  /** 系列列表：跨主题的款型 / 画风系列 */
   app.get('/api/series', { preHandler: requireAuth }, async (_request, reply) => {
     const rows = db
       .select()
       .from(seriesTable)
       .orderBy(seriesTable.sortOrder, seriesTable.id)
+      .all()
+    return ok(reply, rows)
+  })
+
+  /** 主题列表 */
+  app.get('/api/themes', { preHandler: requireAuth }, async (_request, reply) => {
+    const rows = db
+      .select()
+      .from(themesTable)
+      .orderBy(themesTable.sortOrder, themesTable.id)
       .all()
     return ok(reply, rows)
   })
@@ -491,6 +605,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
       .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
       .where(where)
       .get()
@@ -524,6 +639,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
       .where(where)
       .get()
     const items = attachRoles(
@@ -612,17 +728,21 @@ export async function inventoryRoutes(app: FastifyInstance) {
       role: roleText,
       category: categoryName,
       seriesId: inputSeriesId,
+      themeId: inputThemeId,
       imageUrl,
       stock,
       style: inputStyle,
+      customName: inputCustomName,
       ...fields
     } = input
     const style = inputStyle ?? ''
+    const customName = inputCustomName ?? ''
     const ipId = getOrCreateIpId(ipName)
     const category = findCategoryByName(categoryName)
     const categoryId = category.id
     const seriesId =
       inputSeriesId == null ? null : ensureSeriesExists(inputSeriesId, ipId)
+    const themeId = inputThemeId == null ? null : ensureThemeExists(inputThemeId, ipId)
     const duplicate = findDuplicateArchive({
       ipId,
       categoryId,
@@ -643,11 +763,13 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .values({
         ...fields,
         style,
+        customName,
         imageUrl: imageUrl ?? '',
         sku: generateUniqueSku(),
         ipId,
         categoryId,
         seriesId,
+        themeId,
         createdAt: now,
         updatedAt: now
       })
@@ -671,7 +793,9 @@ export async function inventoryRoutes(app: FastifyInstance) {
         category: categoryName,
         role: roleText,
         style,
+        customName,
         seriesId,
+        themeId,
         note: fields.note
       }
     })
@@ -692,16 +816,20 @@ export async function inventoryRoutes(app: FastifyInstance) {
       role: roleText,
       category: categoryName,
       seriesId: inputSeriesId,
+      themeId: inputThemeId,
       imageUrl,
       stock,
       style: inputStyle,
+      customName: inputCustomName,
       ...fields
     } = input
     const nextStyle = inputStyle === undefined ? (existing.style ?? '') : inputStyle
+    const nextCustomName =
+      inputCustomName === undefined ? (existing.customName ?? '') : inputCustomName
     const ipId = getOrCreateIpId(ipName)
     const category = findCategoryByName(categoryName)
     const categoryId = category.id
-    // 前端目前没传 seriesId 时：IP 没变就保留原系列，IP 变了就清空，避免跨 IP 错挂
+    // 前端目前没传 seriesId / themeId 时：IP 没变就保留原值，IP 变了就清空，避免跨 IP 错挂
     const seriesId =
       inputSeriesId === undefined
         ? existing.ipId === ipId
@@ -710,6 +838,14 @@ export async function inventoryRoutes(app: FastifyInstance) {
         : inputSeriesId === null
           ? null
           : ensureSeriesExists(inputSeriesId, ipId)
+    const themeId =
+      inputThemeId === undefined
+        ? existing.ipId === ipId
+          ? (existing.themeId ?? null)
+          : null
+        : inputThemeId === null
+          ? null
+          : ensureThemeExists(inputThemeId, ipId)
 
     const now = new Date().toISOString()
     const nextImageUrl = imageUrl === undefined ? existing.imageUrl : imageUrl
@@ -717,10 +853,12 @@ export async function inventoryRoutes(app: FastifyInstance) {
       .set({
         ...fields,
         style: nextStyle,
+        customName: nextCustomName,
         imageUrl: nextImageUrl,
         ipId,
         categoryId,
         seriesId,
+        themeId,
         updatedAt: now
       })
       .where(eq(inventoryItems.id, id))
@@ -742,9 +880,13 @@ export async function inventoryRoutes(app: FastifyInstance) {
     if ((existing.role || '') !== (roleText || '')) {
       changes.push(`角色 ${existing.role || '无'} → ${roleText || '无'}`)
     }
-    if (existing.seriesId !== seriesId) changes.push('系列已调整')
+    if (existing.seriesId !== seriesId) changes.push('款型已调整')
+    if ((existing.themeId ?? null) !== themeId) changes.push('主题已调整')
     if ((existing.style ?? '') !== nextStyle) {
       changes.push(`款式 ${existing.style || '无'} → ${nextStyle || '无'}`)
+    }
+    if ((existing.customName ?? '') !== nextCustomName) {
+      changes.push(nextCustomName ? `商品名称改为「${nextCustomName}」` : '商品名称恢复自动生成')
     }
     if (existing.note !== fields.note) changes.push('备注已修改')
     if (existing.imageUrl !== nextImageUrl) changes.push('商品图片已更换')
@@ -765,7 +907,9 @@ export async function inventoryRoutes(app: FastifyInstance) {
           category: existing.category,
           role: existing.role,
           style: existing.style ?? '',
+          customName: existing.customName ?? '',
           seriesId: existing.seriesId,
+          themeId: existing.themeId ?? null,
           note: existing.note
         },
         after: {
@@ -777,7 +921,9 @@ export async function inventoryRoutes(app: FastifyInstance) {
           category: categoryName,
           role: roleText,
           style: nextStyle,
+          customName: nextCustomName,
           seriesId,
+          themeId,
           note: fields.note
         }
       }
@@ -857,6 +1003,119 @@ export async function inventoryRoutes(app: FastifyInstance) {
         updated,
         `已为 ${ids.length} 款商品各入库 ${input.quantity} 件`
       )
+    }
+  )
+
+  /** 批量修改周边档案的品类 / 款型 / 主题；未传的字段保持不变，款型 / 主题传 null 表示清空 */
+  app.post(
+    '/api/merch/batch-update',
+    { preHandler: requirePermission('merch:edit') },
+    async (request, reply) => {
+      const input = batchUpdateMerchSchema.parse(request.body)
+      const ids = [...new Set(input.ids)]
+      const items = ids.map((id) => findById(id))
+      if (items.some((item) => !item)) {
+        throw notFound('部分商品不存在或已被删除，请刷新后重试')
+      }
+
+      const categoryId = input.category === undefined ? undefined : findCategoryByName(input.category).id
+      for (const item of items) {
+        if (input.seriesId != null || input.themeId != null) {
+          const ipId = item!.ipId
+          if (input.seriesId != null) ensureSeriesExists(input.seriesId, ipId)
+          if (input.themeId != null) ensureThemeExists(input.themeId, ipId)
+        }
+      }
+
+      const seriesName =
+        input.seriesId == null
+          ? null
+          : (db
+              .select({ name: seriesTable.name })
+              .from(seriesTable)
+              .where(eq(seriesTable.id, input.seriesId))
+              .get()?.name ?? null)
+      const themeName =
+        input.themeId == null
+          ? null
+          : (db
+              .select({ name: themesTable.name })
+              .from(themesTable)
+              .where(eq(themesTable.id, input.themeId))
+              .get()?.name ?? null)
+
+      const now = new Date().toISOString()
+      const updated = sqlite.transaction(() => {
+        const list = []
+        for (const item of items) {
+          const existing = item!
+          const patch: {
+            updatedAt: string
+            categoryId?: number
+            seriesId?: number | null
+            themeId?: number | null
+          } = { updatedAt: now }
+          const changes: string[] = []
+
+          if (categoryId !== undefined && existing.categoryId !== categoryId) {
+            patch.categoryId = categoryId
+            changes.push(`品类 ${existing.category} → ${input.category}`)
+          }
+          if (input.seriesId !== undefined) {
+            const nextSeriesId = input.seriesId ?? null
+            if ((existing.seriesId ?? null) !== nextSeriesId) {
+              patch.seriesId = nextSeriesId
+              changes.push(`款型 ${existing.series || '无'} → ${seriesName || '无'}`)
+            }
+          }
+          if (input.themeId !== undefined) {
+            const nextThemeId = input.themeId ?? null
+            if ((existing.themeId ?? null) !== nextThemeId) {
+              patch.themeId = nextThemeId
+              changes.push(`主题 ${existing.theme || '无'} → ${themeName || '无'}`)
+            }
+          }
+          if (changes.length === 0) continue
+
+          db.update(inventoryItems)
+            .set(patch)
+            .where(eq(inventoryItems.id, existing.id))
+            .run()
+          const after = findById(existing.id)
+          writeOperationLog(request, {
+            module: 'inventory',
+            action: 'update',
+            targetType: 'inventory_item',
+            targetId: existing.id,
+            targetName: after?.name ?? existing.name,
+            summary: `批量修改周边「${after?.name ?? existing.name}」：${changes.join('，')}`,
+            detail: {
+              before: {
+                name: existing.name,
+                category: existing.category,
+                seriesId: existing.seriesId,
+                themeId: existing.themeId ?? null
+              },
+              after: {
+                name: after?.name ?? existing.name,
+                category: after?.category ?? existing.category,
+                seriesId: after?.seriesId ?? null,
+                themeId: after?.themeId ?? null
+              },
+              changes,
+              batch: true
+            }
+          })
+          list.push(after)
+        }
+        return list
+      })()
+
+      const message =
+        updated.length > 0
+          ? `已批量修改 ${updated.length} 款周边`
+          : '所选周边无需修改'
+      return ok(reply, updated, message)
     }
   )
 

@@ -9,7 +9,8 @@ import {
   inventoryItems,
   ips,
   personalCollectionStocks,
-  series as seriesTable
+  series as seriesTable,
+  themes as themesTable
 } from '../db/schema.js'
 import { notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
@@ -34,6 +35,7 @@ const collectionQuerySchema = z.object({
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
+  theme: z.string().trim().optional(),
   sortBy: z.enum(['category', 'series', 'quantity']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
@@ -169,6 +171,7 @@ function collectionBaseQuery() {
       ip: ips.name,
       category: categories.name,
       series: seriesTable.name,
+      theme: themesTable.name,
       style: inventoryItems.style
     })
     .from(personalCollectionStocks)
@@ -176,6 +179,7 @@ function collectionBaseQuery() {
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+    .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
 }
 
 function findCollectionItem(itemId: number, userId: number) {
@@ -202,6 +206,7 @@ function buildCollectionConditions(
       lower(${inventoryItems.sku}) like ${like}
       or lower(${categories.name}) like ${like}
       or lower(coalesce(${seriesTable.name}, '')) like ${like}
+      or lower(coalesce(${themesTable.name}, '')) like ${like}
       or lower(${personalCollectionStocks.note}) like ${like}
       or exists (
         select 1
@@ -213,8 +218,26 @@ function buildCollectionConditions(
     )`)
   }
   if (query.ip) conditions.push(eq(ips.name, query.ip))
-  if (query.category) conditions.push(eq(categories.name, query.category))
+  if (query.category) {
+    const categoryRow = db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.name, query.category))
+      .get()
+    const childIds = categoryRow
+      ? (db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(eq(categories.parentId, categoryRow.id))
+          .all()
+          .map((row) => row.id) as number[])
+      : []
+    if (childIds.length > 0) conditions.push(inArray(categories.id, childIds))
+    else if (categoryRow) conditions.push(eq(categories.id, categoryRow.id))
+    else conditions.push(eq(categories.name, query.category))
+  }
   if (query.series) conditions.push(eq(seriesTable.name, query.series))
+  if (query.theme) conditions.push(eq(themesTable.name, query.theme))
   if (query.role) {
     conditions.push(sql`exists (
       select 1
@@ -247,6 +270,7 @@ export async function collectionRoutes(app: FastifyInstance) {
       .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
       .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+      .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
       .where(where)
       .get()
 
