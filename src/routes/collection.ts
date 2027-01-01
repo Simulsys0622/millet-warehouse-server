@@ -4,8 +4,6 @@ import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { db, sqlite } from '../db/index.js'
 import {
   categories,
-  characters,
-  inventoryItemCharacters,
   inventoryItems,
   ips,
   personalCollectionStocks,
@@ -15,6 +13,7 @@ import {
 import { notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { getCollectionOrderBy } from '../lib/sorting.js'
+import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { requireMenu } from '../plugins/auth.js'
 
 const requireCollectionMenu = requireMenu('menu:collection')
@@ -36,7 +35,7 @@ const collectionQuerySchema = z.object({
   category: z.string().trim().optional(),
   series: z.string().trim().optional(),
   theme: z.string().trim().optional(),
-  sortBy: z.enum(['category', 'series', 'quantity']).optional(),
+  sortBy: z.enum(['category', 'series', 'theme', 'quantity']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
@@ -78,12 +77,13 @@ const batchUpdateCollectionNoteSchema = collectionIdsSchema.extend({
 
 type ValueStatRow = { name: string; value: number; quantity: number; skuCount: number }
 
-/** 按 IP、品类、系列、角色汇总货值：数量 × 单价后降序排列 */
+/** 按 IP、品类、款型、主题、角色汇总货值：数量 × 单价后降序排列 */
 function aggregateValueStats(
   rows: Array<{
     ip: string
     category: string
     series: string | null
+    theme: string | null
     role: string
     price: number
     quantity: number
@@ -92,6 +92,7 @@ function aggregateValueStats(
   const ipMap = new Map<string, ValueStatRow>()
   const categoryMap = new Map<string, ValueStatRow>()
   const seriesMap = new Map<string, ValueStatRow>()
+  const themeMap = new Map<string, ValueStatRow>()
   const roleMap = new Map<string, ValueStatRow>()
   const add = (map: Map<string, ValueStatRow>, name: string, value: number, quantity: number) => {
     const item = map.get(name) ?? { name, value: 0, quantity: 0, skuCount: 0 }
@@ -105,7 +106,8 @@ function aggregateValueStats(
     const value = Number(row.price || 0) * quantity
     add(ipMap, row.ip || '未分类 IP', value, quantity)
     add(categoryMap, row.category || '未分类品类', value, quantity)
-    add(seriesMap, row.series || '未分类系列', value, quantity)
+    add(seriesMap, row.series || '未分类款型', value, quantity)
+    add(themeMap, row.theme || '未分类主题', value, quantity)
     add(roleMap, row.role || '未标注角色', value, quantity)
   }
   const sortList = (map: Map<string, ValueStatRow>) =>
@@ -115,9 +117,17 @@ function aggregateValueStats(
   const byIp = sortList(ipMap)
   const byCategory = sortList(categoryMap)
   const bySeries = sortList(seriesMap)
+  const byTheme = sortList(themeMap)
   const byRole = sortList(roleMap)
   const totalValue = byIp.reduce((sum, row) => sum + row.value, 0)
-  return { totalValue: Math.round(totalValue * 100) / 100, byIp, byCategory, bySeries, byRole }
+  return {
+    totalValue: Math.round(totalValue * 100) / 100,
+    byIp,
+    byCategory,
+    bySeries,
+    byTheme,
+    byRole
+  }
 }
 
 const updateCollectionSchema = z.object({
@@ -125,34 +135,9 @@ const updateCollectionSchema = z.object({
   note: z.string().trim().max(200, '备注最多 200 个字').optional()
 })
 
-function attachRoles<
-  T extends { id: number; category: string; series: string | null; style?: string | null }
->(rows: T[]) {
-  const map = new Map<number, string[]>()
-  if (rows.length > 0) {
-    const ids = rows.map((row) => row.id)
-    const links = db
-      .select({
-        itemId: inventoryItemCharacters.inventoryItemId,
-        name: characters.name
-      })
-      .from(inventoryItemCharacters)
-      .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
-      .where(inArray(inventoryItemCharacters.inventoryItemId, ids))
-      .orderBy(inventoryItemCharacters.inventoryItemId, inventoryItemCharacters.sortOrder)
-      .all()
-    for (const link of links) {
-      const list = map.get(link.itemId) ?? []
-      list.push(link.name)
-      map.set(link.itemId, list)
-    }
-  }
-  return rows.map((row) => {
-    const role = (map.get(row.id) ?? []).join(' / ')
-    const parts = [row.series, row.category, role].filter(Boolean)
-    const style = (row.style ?? '').trim()
-    return { ...row, role, name: `${parts.join(' · ')}${style ? `（${style}）` : ''}` }
-  })
+/** 统一使用公共的展示名称与角色拼接逻辑（见 lib/inventory-display.ts） */
+function attachRoles<T extends InventoryDisplaySource & { id: number }>(rows: T[]) {
+  return attachInventoryDisplay(rows, (row) => row.id)
 }
 
 function collectionBaseQuery() {
@@ -172,7 +157,8 @@ function collectionBaseQuery() {
       category: categories.name,
       series: seriesTable.name,
       theme: themesTable.name,
-      style: inventoryItems.style
+      style: inventoryItems.style,
+      customName: inventoryItems.customName
     })
     .from(personalCollectionStocks)
     .innerJoin(inventoryItems, eq(personalCollectionStocks.inventoryItemId, inventoryItems.id))
@@ -207,6 +193,7 @@ function buildCollectionConditions(
       or lower(${categories.name}) like ${like}
       or lower(coalesce(${seriesTable.name}, '')) like ${like}
       or lower(coalesce(${themesTable.name}, '')) like ${like}
+      or lower(coalesce(${inventoryItems.customName}, '')) like ${like}
       or lower(${personalCollectionStocks.note}) like ${like}
       or exists (
         select 1
@@ -311,7 +298,7 @@ export async function collectionRoutes(app: FastifyInstance) {
     }
   )
 
-  /** 当前账号个人库存的货值统计：按筛选后的品类 / 系列 / 角色汇总 */
+  /** 当前账号个人库存的货值统计：按筛选后的品类 / 款型 / 主题 / 角色汇总 */
   app.get(
     '/api/collection/value-stats',
     { preHandler: requireCollectionMenu },
@@ -326,6 +313,7 @@ export async function collectionRoutes(app: FastifyInstance) {
             ip: row.ip,
             category: row.category,
             series: row.series,
+            theme: row.theme,
             role: row.role,
             price: Number(row.price),
             quantity: Number(row.quantity)

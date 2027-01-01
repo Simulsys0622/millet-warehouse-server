@@ -6,7 +6,8 @@ import {
   inventoryItems,
   inventorySaleStocks,
   personalCollectionStocks,
-  series as seriesTable
+  series as seriesTable,
+  themes as themesTable
 } from '../db/schema.js'
 
 /**
@@ -15,8 +16,8 @@ import {
  */
 
 export type SortOrder = 'asc' | 'desc'
-export type InventorySortField = 'category' | 'price' | 'stock' | 'status'
-export type CollectionSortField = 'category' | 'series' | 'quantity'
+export type InventorySortField = 'category' | 'series' | 'theme' | 'price' | 'stock' | 'status'
+export type CollectionSortField = 'category' | 'series' | 'theme' | 'quantity'
 
 /**
  * 品类排序：按后台维护的 sort_order 顺序展示；reverse=true 时反向展示。
@@ -35,6 +36,30 @@ export function getSeriesOrderBy(): SQL[] {
     sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
     asc(seriesTable.sortOrder),
     asc(seriesTable.id)
+  ]
+}
+
+/**
+ * 按款型字段排序：无款型始终最后；降序（默认）按后台维护顺序，升序反向。
+ */
+function getSeriesFieldOrderBy(reverse: boolean): SQL[] {
+  const direction = reverse ? desc : asc
+  return [
+    sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
+    direction(seriesTable.sortOrder),
+    direction(seriesTable.id)
+  ]
+}
+
+/**
+ * 按主题字段排序：无主题始终最后；降序（默认）按后台维护顺序，升序反向。
+ */
+function getThemeFieldOrderBy(reverse: boolean): SQL[] {
+  const direction = reverse ? desc : asc
+  return [
+    sql<number>`case when ${themesTable.id} is null then 1 else 0 end`,
+    direction(themesTable.sortOrder),
+    direction(themesTable.id)
   ]
 }
 
@@ -88,11 +113,28 @@ export function getInventoryOrderBy(query: {
 }): SQL[] {
   const sortBy = query.sortBy ?? 'category'
   const direction = query.sortOrder === 'asc' ? asc : desc
+  const reverse = query.sortOrder === 'asc'
   if (sortBy === 'category') {
-    const reverse = query.sortOrder === 'asc'
     return [
       ...getCategoryOrderBy(reverse),
       ...getCharacterOrderBy(),
+      ...getSeriesOrderBy(),
+      desc(inventoryItems.id)
+    ]
+  }
+  if (sortBy === 'series') {
+    return [
+      ...getSeriesFieldOrderBy(reverse),
+      ...getCharacterOrderBy(),
+      ...getCategoryOrderBy(false),
+      desc(inventoryItems.id)
+    ]
+  }
+  if (sortBy === 'theme') {
+    return [
+      ...getThemeFieldOrderBy(reverse),
+      ...getCharacterOrderBy(),
+      ...getCategoryOrderBy(false),
       ...getSeriesOrderBy(),
       desc(inventoryItems.id)
     ]
@@ -124,13 +166,19 @@ export function getCollectionOrderBy(query: {
     ]
   }
   if (sortBy === 'series') {
-    const seriesDirection = reverse ? desc : asc
     return [
-      sql<number>`case when ${seriesTable.id} is null then 1 else 0 end`,
-      seriesDirection(seriesTable.sortOrder),
-      seriesDirection(seriesTable.id),
+      ...getSeriesFieldOrderBy(reverse),
       ...getCharacterOrderBy(),
       ...getCategoryOrderBy(false),
+      desc(personalCollectionStocks.inventoryItemId)
+    ]
+  }
+  if (sortBy === 'theme') {
+    return [
+      ...getThemeFieldOrderBy(reverse),
+      ...getCharacterOrderBy(),
+      ...getCategoryOrderBy(false),
+      ...getSeriesOrderBy(),
       desc(personalCollectionStocks.inventoryItemId)
     ]
   }

@@ -23,6 +23,7 @@ import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { removeUploadIfUnreferenced } from '../lib/uploads.js'
 import { getArchiveOrderBy, getInventoryOrderBy } from '../lib/sorting.js'
+import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
 /** 前端 InventoryForm 对应的请求体校验（Zod）；sku 由后端自动生成 */
@@ -133,7 +134,7 @@ const inventoryPageQuerySchema = z.object({
   series: z.string().trim().optional(),
   theme: z.string().trim().optional(),
   level: z.enum(['ok', 'out', 'off']).optional(),
-  sortBy: z.enum(['category', 'price', 'stock', 'status']).optional(),
+  sortBy: z.enum(['category', 'series', 'theme', 'price', 'stock', 'status']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
@@ -157,51 +158,9 @@ function baseQuery() {
     .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
 }
 
-/**
- * 把角色关联拼成 `role` 文本。
- * 商品名称优先使用自定义名称；未填写时自动生成：
- * 有主题时用「主题 · 品类 · 角色（款式）」，否则用「款型 · 品类 · 角色（款式）」。
- */
-function attachRoles<
-  T extends {
-    id: number
-    category: string
-    series: string | null
-    theme?: string | null
-    style?: string | null
-    customName?: string | null
-  }
->(rows: T[]) {
-  const map = new Map<number, string[]>()
-  if (rows.length > 0) {
-    const ids = rows.map((row) => row.id)
-    const links = db
-      .select({
-        itemId: inventoryItemCharacters.inventoryItemId,
-        name: characters.name
-      })
-      .from(inventoryItemCharacters)
-      .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
-      .where(inArray(inventoryItemCharacters.inventoryItemId, ids))
-      .orderBy(inventoryItemCharacters.inventoryItemId, inventoryItemCharacters.sortOrder)
-      .all()
-
-    for (const link of links) {
-      const list = map.get(link.itemId) ?? []
-      list.push(link.name)
-      map.set(link.itemId, list)
-    }
-  }
-  return rows.map((row) => {
-    const role = (map.get(row.id) ?? []).join(' / ')
-    const theme = (row.theme ?? '').trim()
-    const lead = theme || row.series
-    const parts = [lead, row.category, role].filter(Boolean)
-    const style = (row.style ?? '').trim()
-    const autoName = `${parts.join(' · ')}${style ? `（${style}）` : ''}`
-    const customName = (row.customName ?? '').trim()
-    return { ...row, role, name: customName || autoName }
-  })
+/** 统一使用公共的展示名称与角色拼接逻辑（见 lib/inventory-display.ts） */
+function attachRoles<T extends InventoryDisplaySource & { id: number }>(rows: T[]) {
+  return attachInventoryDisplay(rows, (row) => row.id)
 }
 
 function findById(id: number) {
@@ -658,7 +617,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     })
   })
 
-  /** 库存货值统计：按当前可出售库存汇总到 IP / 品类 / 系列 / 角色 */
+  /** 库存货值统计：按当前可出售库存汇总到 IP / 品类 / 款型 / 主题 / 角色 */
   app.get('/api/inventory/value-stats', { preHandler: requireAuth }, async (_request, reply) => {
     const rows = attachRoles(
       baseQuery()
@@ -674,6 +633,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const ipMap: StatMap = new Map()
     const categoryMap: StatMap = new Map()
     const seriesMap: StatMap = new Map()
+    const themeMap: StatMap = new Map()
     const roleMap: StatMap = new Map()
     const add = (map: StatMap, name: string, value: number, quantity: number) => {
       const item = map.get(name) ?? { name, value: 0, quantity: 0, skuCount: 0 }
@@ -687,7 +647,8 @@ export async function inventoryRoutes(app: FastifyInstance) {
       const value = Number(row.price || 0) * quantity
       add(ipMap, row.ip || '未分类 IP', value, quantity)
       add(categoryMap, row.category || '未分类品类', value, quantity)
-      add(seriesMap, row.series || '未分类系列', value, quantity)
+      add(seriesMap, row.series || '未分类款型', value, quantity)
+      add(themeMap, row.theme || '未分类主题', value, quantity)
       add(roleMap, row.role || '未标注角色', value, quantity)
     }
     const sortList = (map: StatMap) =>
@@ -697,6 +658,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const byIp = sortList(ipMap)
     const byCategory = sortList(categoryMap)
     const bySeries = sortList(seriesMap)
+    const byTheme = sortList(themeMap)
     const byRole = sortList(roleMap)
     const totalValue = byIp.reduce((sum, row) => sum + row.value, 0)
     return ok(reply, {
@@ -704,6 +666,7 @@ export async function inventoryRoutes(app: FastifyInstance) {
       byIp,
       byCategory,
       bySeries,
+      byTheme,
       byRole
     })
   })

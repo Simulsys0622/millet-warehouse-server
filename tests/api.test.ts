@@ -688,9 +688,12 @@ test('批量添加收藏：多选商品统一数量和备注，已存在时累�
       (row: any) => row.name === '批量收藏测试商品A' && row.value === 5 * 12
     )
   )
-  const seriesStat = stats.body.data.bySeries.find((row: any) => row.name === '未分类系列')
+  const seriesStat = stats.body.data.bySeries.find((row: any) => row.name === '未分类款型')
   assert.equal(seriesStat.value, (5 + 2) * 12)
   assert.equal(seriesStat.quantity, 7)
+  const themeStat = stats.body.data.byTheme.find((row: any) => row.name === '未分类主题')
+  assert.equal(themeStat.value, (5 + 2) * 12)
+  assert.equal(themeStat.quantity, 7)
   const ipStat = stats.body.data.byIp.find((row: any) => row.name === '鸣潮')
   assert.equal(ipStat.value, (5 + 2) * 12)
 

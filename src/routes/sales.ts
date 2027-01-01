@@ -1,18 +1,18 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import {
   categories,
-  characters,
-  inventoryItemCharacters,
   inventoryItems,
   inventorySaleStocks,
   ips,
   sales,
   series as seriesTable,
+  themes as themesTable,
   users
 } from '../db/schema.js'
+import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
@@ -91,7 +91,9 @@ const saleSelect = {
   ip: ips.name,
   category: categories.name,
   series: seriesTable.name,
+  theme: themesTable.name,
   style: inventoryItems.style,
+  customName: inventoryItems.customName,
   sellerName: users.displayName,
   sellerUsername: users.username
 }
@@ -104,52 +106,28 @@ function baseSaleQuery() {
     .innerJoin(ips, eq(inventoryItems.ipId, ips.id))
     .innerJoin(categories, eq(inventoryItems.categoryId, categories.id))
     .leftJoin(seriesTable, eq(inventoryItems.seriesId, seriesTable.id))
+    .leftJoin(themesTable, eq(inventoryItems.themeId, themesTable.id))
     .innerJoin(users, eq(sales.userId, users.id))
 }
 
 /** 给售出记录补上商品角色、完整展示名称、成本金额与利润 */
 function attachSaleDetails<
-  T extends {
+  T extends InventoryDisplaySource & {
     inventoryItemId: number
-    category: string
-    series: string | null
-    style?: string | null
     quantity: number
     totalAmount: number
     unitCost: number
   }
 >(rows: T[]) {
-  const map = new Map<number, string[]>()
-  if (rows.length > 0) {
-    const ids = [...new Set(rows.map((row) => row.inventoryItemId))]
-    const links = db
-      .select({
-        itemId: inventoryItemCharacters.inventoryItemId,
-        name: characters.name
-      })
-      .from(inventoryItemCharacters)
-      .innerJoin(characters, eq(inventoryItemCharacters.characterId, characters.id))
-      .where(inArray(inventoryItemCharacters.inventoryItemId, ids))
-      .orderBy(inventoryItemCharacters.inventoryItemId, inventoryItemCharacters.sortOrder)
-      .all()
-
-    for (const link of links) {
-      const list = map.get(link.itemId) ?? []
-      list.push(link.name)
-      map.set(link.itemId, list)
-    }
-  }
-
-  return rows.map((row) => {
-    const role = (map.get(row.inventoryItemId) ?? []).join(' / ')
-    const style = (row.style ?? '').trim()
-    const itemName = `${[row.series, row.category, role].filter(Boolean).join(' · ')}${style ? `（${style}）` : ''}`
-    const quantity = Number(row.quantity || 0)
-    const totalAmount = Number(row.totalAmount || 0)
-    const unitCost = Number(row.unitCost || 0)
+  const displayRows = attachInventoryDisplay(rows, (row) => row.inventoryItemId)
+  return displayRows.map((row) => {
+    const { name, ...rest } = row
+    const quantity = Number(rest.quantity || 0)
+    const totalAmount = Number(rest.totalAmount || 0)
+    const unitCost = Number(rest.unitCost || 0)
     const costAmount = Math.round(unitCost * quantity * 100) / 100
     const profit = Math.round((totalAmount - costAmount) * 100) / 100
-    return { ...row, role, itemName, costAmount, profit }
+    return { ...rest, itemName: name, costAmount, profit }
   })
 }
 
@@ -167,6 +145,8 @@ function buildSaleConditions(query: z.infer<typeof salesPageQuerySchema>) {
       lower(${inventoryItems.sku}) like ${like}
       or lower(${categories.name}) like ${like}
       or lower(coalesce(${seriesTable.name}, '')) like ${like}
+      or lower(coalesce(${themesTable.name}, '')) like ${like}
+      or lower(coalesce(${inventoryItems.customName}, '')) like ${like}
       or lower(${users.displayName}) like ${like}
       or lower(${users.username}) like ${like}
       or exists (
