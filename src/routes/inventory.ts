@@ -244,16 +244,17 @@ function buildArchiveConditions(query: ArchiveFilters): SQL[] {
     `
     conditions.push(sql`(
       instr(lower(${displayName}), ${keyword}) > 0
-      or (
-        trim(coalesce(${inventoryItems.customName}, '')) = ''
-        and exists (
-          select 1
-          from ${inventoryItemCharacters}
-          inner join ${characters}
-            on ${characters.id} = ${inventoryItemCharacters.characterId}
-          where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
-            and instr(lower(${characters.name}), ${keyword}) > 0
-        )
+      or instr(lower(coalesce(${inventoryItems.sku}, '')), ${keyword}) > 0
+      or instr(lower(${categories.name}), ${keyword}) > 0
+      or instr(lower(coalesce(${themesTable.name}, '')), ${keyword}) > 0
+      or instr(lower(coalesce(${inventoryItems.style}, '')), ${keyword}) > 0
+      or exists (
+        select 1
+        from ${inventoryItemCharacters}
+        inner join ${characters}
+          on ${characters.id} = ${inventoryItemCharacters.characterId}
+        where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
+          and instr(lower(${characters.name}), ${keyword}) > 0
       )
     )`)
   }
