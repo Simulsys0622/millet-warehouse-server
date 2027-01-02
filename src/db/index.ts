@@ -190,7 +190,6 @@ CREATE TABLE IF NOT EXISTS ${tableName} (
   sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
   image_url TEXT NOT NULL DEFAULT '',
   price REAL NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'on_sale',
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -649,8 +648,8 @@ function migrateInventorySchemaIfNeeded() {
     const ownerId = getDefaultOwnerUserId()
     const insert = sqlite.prepare(`
       INSERT INTO inventory_items
-        (ip_id, category_id, sku, price, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (ip_id, category_id, sku, price, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `)
     const insertStock = sqlite.prepare(
       'INSERT OR REPLACE INTO inventory_stocks (user_id, inventory_item_id, stock, updated_at) VALUES (?, ?, ?, ?)'
@@ -667,7 +666,6 @@ function migrateInventorySchemaIfNeeded() {
         categoryId,
         row.sku,
         row.price,
-        row.status,
         row.note ?? '',
         row.created_at,
         row.updated_at
@@ -952,8 +950,8 @@ function migrateUsersRemoveEmail() {
 function insertSeedInventoryWithCharacters() {
   const insert = sqlite.prepare(`
     INSERT INTO inventory_items
-      (ip_id, category_id, sku, image_url, price, status, note, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (ip_id, category_id, sku, image_url, price, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const item of seedInventory) {
     const ipId = getIpIdByName(item.ip)
@@ -964,7 +962,6 @@ function insertSeedInventoryWithCharacters() {
       item.sku,
       item.imageUrl,
       item.price,
-      item.status,
       item.note,
       item.createdAt,
       item.updatedAt
@@ -1196,6 +1193,14 @@ function ensureInventoryCustomNameColumn() {
   }
 }
 
+/** 销售状态已下线：旧库 inventory_items 如仍带 status 列则删除 */
+function removeInventoryStatusColumn() {
+  const columns = getTableColumns('inventory_items')
+  if (columns.some((column) => column.name === 'status')) {
+    sqlite.exec('ALTER TABLE inventory_items DROP COLUMN status')
+  }
+}
+
 /** 建表 + 数据迁移 + 首次启动时写入默认管理员、字典和示例库存 */
 export function initDatabase() {
   const hadInventoryTable =
@@ -1236,6 +1241,7 @@ export function initDatabase() {
   ensureInventoryStyleColumn()
   ensureInventoryThemeColumn()
   ensureInventoryCustomNameColumn()
+  removeInventoryStatusColumn()
   ensureInventoryStockTrackingColumn()
   ensureCategoryHierarchy()
   migrateLegacyBadgeCategories()

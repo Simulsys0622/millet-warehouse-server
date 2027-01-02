@@ -22,6 +22,7 @@ import { badRequest, notFound, ok } from '../lib/http.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { removeUploadIfUnreferenced } from '../lib/uploads.js'
 import { getArchiveOrderBy, getInventoryOrderBy } from '../lib/sorting.js'
+import { parseListParam } from '../lib/query.js'
 import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { getCategoryDescendantIdsByName, isCategorySelectable } from '../lib/categories.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
@@ -52,7 +53,6 @@ const inventoryInputSchema = z.object({
   themeId: z.number().int().positive('无效的主题').nullable().optional(),
   price: z.number().min(0, '售价不能小于 0').max(9999999, '售价过大'),
   stock: z.number().int('库存数量必须是整数').min(0, '库存数量不能小于 0'),
-  status: z.enum(['on_sale', 'off_shelf']),
   note: z.string().trim().max(200, '备注最多 200 个字符').default('')
 })
 
@@ -115,8 +115,7 @@ const merchPageQuerySchema = z.object({
   ip: z.string().trim().optional(),
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
-  theme: z.string().trim().optional(),
-  status: z.enum(['on_sale', 'off_shelf']).optional()
+  theme: z.string().trim().optional()
 })
 
 const inventoryPageQuerySchema = z.object({
@@ -127,8 +126,8 @@ const inventoryPageQuerySchema = z.object({
   role: z.string().trim().optional(),
   category: z.string().trim().optional(),
   theme: z.string().trim().optional(),
-  level: z.enum(['ok', 'out', 'off']).optional(),
-  sortBy: z.enum(['category', 'theme', 'price', 'stock', 'status']).optional(),
+  level: z.enum(['ok', 'out']).optional(),
+  sortBy: z.enum(['category', 'theme', 'price', 'stock']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
@@ -258,24 +257,42 @@ function buildArchiveConditions(query: ArchiveFilters): SQL[] {
       )
     )`)
   }
-  if (query.ip) conditions.push(eq(ips.name, query.ip))
+  if (query.ip) {
+    const ipNames = parseListParam(query.ip)
+    conditions.push(
+      ipNames.length === 1 ? eq(ips.name, ipNames[0]) : inArray(ips.name, ipNames)
+    )
+  }
   if (query.role) {
+    const roleNames = parseListParam(query.role)
     conditions.push(sql`exists (
       select 1
       from ${inventoryItemCharacters}
       inner join ${characters}
         on ${characters.id} = ${inventoryItemCharacters.characterId}
       where ${inventoryItemCharacters.inventoryItemId} = ${inventoryItems.id}
-        and ${characters.name} = ${query.role}
+        and ${inArray(characters.name, roleNames)}
     )`)
   }
   if (query.category) {
     // 选中任意层级品类时，把其下所有层级的子品类一并查出来
-    const categoryIds = getCategoryDescendantIdsByName(query.category)
-    if (categoryIds) conditions.push(inArray(categories.id, categoryIds))
-    else conditions.push(eq(categories.name, query.category))
+    const categoryNames = parseListParam(query.category)
+    const categoryIds = new Set<number>()
+    for (const name of categoryNames) {
+      const ids = getCategoryDescendantIdsByName(name)
+      if (ids) ids.forEach((id) => categoryIds.add(id))
+    }
+    if (categoryIds.size > 0) conditions.push(inArray(categories.id, [...categoryIds]))
+    else if (categoryNames.length > 0) conditions.push(inArray(categories.name, categoryNames))
   }
-  if (query.theme) conditions.push(eq(themesTable.name, query.theme))
+  if (query.theme) {
+    const themeNames = parseListParam(query.theme)
+    conditions.push(
+      themeNames.length === 1
+        ? eq(themesTable.name, themeNames[0])
+        : inArray(themesTable.name, themeNames)
+    )
+  }
   return conditions
 }
 
@@ -300,8 +317,66 @@ function getReferenceData() {
       .map((row) => [row.themeId as number, Number(row.itemCount)])
   )
 
+  // 品类与 IP 的关联：品类本身不挂 IP，按「该品类或其子品类下存在哪些 IP 的商品」推导
+  const categoryParentMap = new Map(
+    db
+      .select({ id: categories.id, parentId: categories.parentId })
+      .from(categories)
+      .all()
+      .map((row) => [row.id, row.parentId])
+  )
+  const categoryIpMap = new Map<number, Set<number>>()
+  const categoryIpRows = db
+    .select({ categoryId: inventoryItems.categoryId, ipId: inventoryItems.ipId })
+    .from(inventoryItems)
+    .groupBy(inventoryItems.categoryId, inventoryItems.ipId)
+    .all()
+  for (const row of categoryIpRows) {
+    let current: number | null | undefined = row.categoryId
+    while (current != null) {
+      const ipSet = categoryIpMap.get(current) ?? new Set<number>()
+      if (ipSet.has(row.ipId)) break
+      ipSet.add(row.ipId)
+      categoryIpMap.set(current, ipSet)
+      current = categoryParentMap.get(current)
+    }
+  }
+
+  const ipThemeCountRows = db
+    .select({ ipId: themesTable.ipId, count: sql<number>`count(*)` })
+    .from(themesTable)
+    .groupBy(themesTable.ipId)
+    .all()
+  const ipCharacterCountRows = db
+    .select({ ipId: characters.ipId, count: sql<number>`count(*)` })
+    .from(characters)
+    .groupBy(characters.ipId)
+    .all()
+  const ipItemCountRows = db
+    .select({ ipId: inventoryItems.ipId, count: sql<number>`count(*)` })
+    .from(inventoryItems)
+    .groupBy(inventoryItems.ipId)
+    .all()
+  const ipThemeCountMap = new Map(
+    ipThemeCountRows.map((row) => [row.ipId, Number(row.count)])
+  )
+  const ipCharacterCountMap = new Map(
+    ipCharacterCountRows.map((row) => [row.ipId, Number(row.count)])
+  )
+  const ipItemCountMap = new Map(ipItemCountRows.map((row) => [row.ipId, Number(row.count)]))
+
   return {
-    ips: db.select({ id: ips.id, name: ips.name }).from(ips).orderBy(ips.id).all(),
+    ips: db
+      .select({ id: ips.id, name: ips.name, createdAt: ips.createdAt })
+      .from(ips)
+      .orderBy(ips.id)
+      .all()
+      .map((row) => ({
+        ...row,
+        themeCount: ipThemeCountMap.get(row.id) ?? 0,
+        characterCount: ipCharacterCountMap.get(row.id) ?? 0,
+        itemCount: ipItemCountMap.get(row.id) ?? 0
+      })),
     themes: db
       .select()
       .from(themesTable)
@@ -320,7 +395,11 @@ function getReferenceData() {
       .from(categories)
       .orderBy(categories.sortOrder, categories.id)
       .all()
-      .map((row) => ({ ...row, itemCount: categoryCountMap.get(row.id) ?? 0 })),
+      .map((row) => ({
+        ...row,
+        itemCount: categoryCountMap.get(row.id) ?? 0,
+        ipIds: [...(categoryIpMap.get(row.id) ?? [])].sort((a, b) => a - b)
+      })),
     characters: db
       .select({
         id: characters.id,
@@ -458,19 +537,15 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const summaryRow = db
       .select({
         totalSku: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then 1 else 0 end), 0)`,
-        onSaleCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`,
-        offShelfCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 and ${inventoryItems.status} != 'on_sale' then 1 else 0 end), 0)`,
         totalStock: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then ${inventorySaleStocks.stock} else 0 end), 0)`,
         totalValue: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} > 0 then ${inventoryItems.price} * ${inventorySaleStocks.stock} else 0 end), 0)`,
-        outCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} <= 0 and ${inventoryItems.status} = 'on_sale' then 1 else 0 end), 0)`
+        outCount: sql<number>`coalesce(sum(case when coalesce(${inventorySaleStocks.inInventory}, 0) = 1 and ${inventorySaleStocks.stock} <= 0 then 1 else 0 end), 0)`
       })
       .from(inventoryItems)
       .leftJoin(inventorySaleStocks, eq(inventorySaleStocks.inventoryItemId, inventoryItems.id))
       .get()!
     const summary = {
       totalSku: Number(summaryRow.totalSku),
-      onSaleCount: Number(summaryRow.onSaleCount),
-      offShelfCount: Number(summaryRow.offShelfCount),
       totalStock: Number(summaryRow.totalStock),
       totalValue: Number(summaryRow.totalValue),
       outCount: Number(summaryRow.outCount)
@@ -478,7 +553,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const conditions = buildArchiveConditions(query)
     if (query.level === 'out') {
       conditions.push(
-        eq(inventoryItems.status, 'on_sale'),
         eq(inventorySaleStocks.inInventory, 1),
         sql`${inventorySaleStocks.stock} <= 0`
       )
@@ -487,8 +561,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
         eq(inventorySaleStocks.inInventory, 1),
         sql`${inventorySaleStocks.stock} > 0`
       )
-      if (query.level === 'ok') conditions.push(eq(inventoryItems.status, 'on_sale'))
-      if (query.level === 'off') conditions.push(eq(inventoryItems.status, 'off_shelf'))
     }
     const where = and(...conditions)
     const start = (query.current - 1) * query.size
@@ -518,11 +590,10 @@ export async function inventoryRoutes(app: FastifyInstance) {
     })
   })
 
-  /** 周边管理分页列表：支持关键词 / IP / 品类 / 主题 / 销售状态筛选 */
+  /** 周边管理分页列表：支持关键词 / IP / 品类 / 主题筛选 */
   app.get('/api/merch', { preHandler: requireAuth }, async (request, reply) => {
     const query = merchPageQuerySchema.parse(request.query)
     const conditions = buildArchiveConditions(query)
-    if (query.status) conditions.push(eq(inventoryItems.status, query.status))
     const where = and(...conditions)
     const start = (query.current - 1) * query.size
     const count = db
@@ -674,7 +745,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
       detail: {
         stock,
         price: fields.price,
-        status: fields.status,
         ip: ipName,
         category: categoryName,
         role: roleText,
@@ -746,10 +816,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
     const changes: string[] = []
     if (existing.stock !== stock) changes.push(`库存 ${existing.stock} → ${stock}`)
     if (existing.price !== fields.price) changes.push(`售价 ¥${existing.price} → ¥${fields.price}`)
-    if (existing.status !== fields.status) {
-      const label = (value: string) => (value === 'on_sale' ? '在售' : '下架')
-      changes.push(`状态 ${label(existing.status)} → ${label(fields.status)}`)
-    }
     if (existing.ip !== ipName) changes.push(`IP ${existing.ip} → ${ipName}`)
     if (existing.category !== categoryName) changes.push(`品类 ${existing.category} → ${categoryName}`)
     if ((existing.role || '') !== (roleText || '')) {
@@ -776,7 +842,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
           name: existing.name,
           stock: existing.stock,
           price: existing.price,
-          status: existing.status,
           ip: existing.ip,
           category: existing.category,
           role: existing.role,
@@ -789,7 +854,6 @@ export async function inventoryRoutes(app: FastifyInstance) {
           name: updated?.name ?? existing.name,
           stock,
           price: fields.price,
-          status: fields.status,
           ip: ipName,
           category: categoryName,
           role: roleText,

@@ -96,7 +96,6 @@ export const inventoryItems = sqliteTable('inventory_items', {
   /** 商品图片链接，列表封面使用；空字符串表示用品类默认图标 */
   imageUrl: text('image_url').notNull().default(''),
   price: real('price').notNull().default(0),
-  status: text('status').notNull().default('on_sale'),
   note: text('note').notNull().default(''),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull()

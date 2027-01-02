@@ -15,7 +15,7 @@ import {
  */
 
 export type SortOrder = 'asc' | 'desc'
-export type InventorySortField = 'category' | 'theme' | 'price' | 'stock' | 'status'
+export type InventorySortField = 'category' | 'theme' | 'price' | 'stock'
 export type CollectionSortField = 'category' | 'theme' | 'quantity'
 
 /**
@@ -142,8 +142,7 @@ export function getInventoryOrderBy(query: {
   }
   const sortColumns = {
     price: inventoryItems.price,
-    stock: sql<number>`coalesce(${inventorySaleStocks.stock}, 0)`,
-    status: inventoryItems.status
+    stock: sql<number>`coalesce(${inventorySaleStocks.stock}, 0)`
   }
   return [direction(sortColumns[sortBy]), ...getProductTieBreaker()]
 }

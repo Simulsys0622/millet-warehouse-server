@@ -14,7 +14,6 @@ export interface SeedInventoryItem {
   imageUrl: string
   price: number
   stock: number
-  status: string
   note: string
   createdAt: string
   updatedAt: string
@@ -34,7 +33,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798132169550-b8a020bf.webp'),
     price: 42,
     stock: 0,
-    status: 'on_sale',
     note: '入校凭证系列工卡挂件 · 莫宁款',
     createdAt: '2026-12-20T04:00:00.000Z',
     updatedAt: '2026-12-26T04:00:00.000Z'
@@ -48,7 +46,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798132620784-789923c4.webp'),
     price: 42,
     stock: 0,
-    status: 'on_sale',
     note: '入校凭证系列工卡挂件 · 千咲款',
     createdAt: '2026-12-20T06:00:00.000Z',
     updatedAt: '2026-12-26T03:00:00.000Z'
@@ -62,7 +59,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798133948943-ed0d5513.webp'),
     price: 42,
     stock: 0,
-    status: 'on_sale',
     note: '入校凭证系列工卡挂件 · 琳奈款',
     createdAt: '2026-12-20T08:00:00.000Z',
     updatedAt: '2026-12-26T02:00:00.000Z'
@@ -76,7 +72,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798134069623-c9294e1e.webp'),
     price: 42,
     stock: 0,
-    status: 'on_sale',
     note: '入校凭证系列工卡挂件 · 爱弥斯款',
     createdAt: '2026-12-20T10:00:00.000Z',
     updatedAt: '2026-12-26T01:00:00.000Z'
@@ -90,7 +85,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798134488167-08842e47.webp'),
     price: 16,
     stock: 0,
-    status: 'on_sale',
     note: '共鸣者主题头像双闪徽章 · 莉莉款',
     createdAt: '2026-12-20T12:00:00.000Z',
     updatedAt: '2026-12-26T00:00:00.000Z'
@@ -104,7 +98,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798135542414-410bbc5c.webp'),
     price: 16,
     stock: 0,
-    status: 'on_sale',
     note: '鎏金浮影系列马口铁徽章 · 莉莉款',
     createdAt: '2026-12-21T02:00:00.000Z',
     updatedAt: '2026-12-25T23:00:00.000Z'
@@ -118,7 +111,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798135874683-c9691272.webp'),
     price: 49,
     stock: 0,
-    status: 'on_sale',
     note: '鎏金浮影系列亚克力立牌 · 莉莉款',
     createdAt: '2026-12-21T04:00:00.000Z',
     updatedAt: '2026-12-25T22:00:00.000Z'
@@ -132,7 +124,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798135911759-7733ff5f.webp'),
     price: 69,
     stock: 0,
-    status: 'on_sale',
     note: '共鸣者主题场景立绘立牌 · 莉莉款',
     createdAt: '2026-12-21T06:00:00.000Z',
     updatedAt: '2026-12-25T21:00:00.000Z'
@@ -146,7 +137,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798176852707-eeb8f4bb.webp'),
     price: 45,
     stock: 0,
-    status: 'on_sale',
     note: '共鸣者主题头像亚克力摆件 · 莉莉款',
     createdAt: '2026-12-21T08:00:00.000Z',
     updatedAt: '2026-12-25T20:00:00.000Z'
@@ -160,7 +150,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798176983052-7b933a94.webp'),
     price: 45,
     stock: 0,
-    status: 'on_sale',
     note: '共鸣者主题头像亚克力摆件 · 秧秧·玄翎款',
     createdAt: '2026-12-21T10:00:00.000Z',
     updatedAt: '2026-12-25T19:00:00.000Z'
@@ -174,7 +163,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798177566147-8165f16b.webp'),
     price: 45,
     stock: 0,
-    status: 'on_sale',
     note: '共鸣者主题头像亚克力摆件 · 穗穗款',
     createdAt: '2026-12-21T12:00:00.000Z',
     updatedAt: '2026-12-25T18:00:00.000Z'
@@ -188,7 +176,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798177655473-d4bd2608.webp'),
     price: 38,
     stock: 0,
-    status: 'on_sale',
     note: '星海回响主题亚克力摆件 · 达妮娅款',
     createdAt: '2026-12-21T14:00:00.000Z',
     updatedAt: '2026-12-25T17:00:00.000Z'
@@ -202,7 +189,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798177762674-9c05ee49.webp'),
     price: 239,
     stock: 0,
-    status: 'on_sale',
     note: '爱弥斯环宇穹音主题礼盒',
     createdAt: '2026-12-21T16:00:00.000Z',
     updatedAt: '2026-12-25T16:00:00.000Z'
@@ -216,7 +202,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798179729523-0bd18758.webp'),
     price: 16,
     stock: 0,
-    status: 'on_sale',
     note: '玄方万象系列马口铁徽章 · 心款',
     createdAt: '2026-12-21T18:00:00.000Z',
     updatedAt: '2026-12-25T15:00:00.000Z'
@@ -230,7 +215,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798179877559-72e6655f.webp'),
     price: 16,
     stock: 0,
-    status: 'on_sale',
     note: '玄方万象系列马口铁徽章 · 锁暝款',
     createdAt: '2026-12-21T20:00:00.000Z',
     updatedAt: '2026-12-25T14:00:00.000Z'
@@ -244,7 +228,6 @@ export const seedInventory: SeedInventoryItem[] = [
     imageUrl: imageUrl('1798180413171-0eb2da60.webp'),
     price: 179,
     stock: 0,
-    status: 'on_sale',
     note: '穗穗衔露归秋主题礼盒',
     createdAt: '2026-12-21T22:00:00.000Z',
     updatedAt: '2026-12-25T13:00:00.000Z'

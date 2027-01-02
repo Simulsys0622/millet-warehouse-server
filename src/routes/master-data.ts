@@ -31,6 +31,10 @@ const categoryInputSchema = z.object({
   sortOrder: sortOrderSchema.default(0)
 })
 
+const ipInputSchema = z.object({
+  name: z.string().trim().min(1, '请输入 IP 名称').max(30, 'IP 名称最多 30 个字符')
+})
+
 const themeInputSchema = z.object({
   ipId: z.number().int().positive('请选择所属 IP'),
   name: z.string().trim().min(1, '请输入主题名称').max(60, '主题名称最多 60 个字符'),
@@ -80,6 +84,14 @@ function getCategory(id: number) {
     })
     .from(categories)
     .where(eq(categories.id, id))
+    .get()
+}
+
+function getIp(id: number) {
+  return db
+    .select({ id: ips.id, name: ips.name, createdAt: ips.createdAt })
+    .from(ips)
+    .where(eq(ips.id, id))
     .get()
 }
 
@@ -182,6 +194,104 @@ function normalizeOptional(value: string | null | undefined) {
  * 这些字典都只做逻辑上的“增改删”；仍被商品引用的条目不能删除，避免破坏库存关联。
  */
 export async function masterDataRoutes(app: FastifyInstance) {
+  /* --------------------------------- IP --------------------------------- */
+
+  app.post(
+    '/api/ips',
+    { preHandler: requirePermission('master-data:add') },
+    async (request, reply) => {
+      const input = ipInputSchema.parse(request.body)
+      const duplicate = db
+        .select({ id: ips.id })
+        .from(ips)
+        .where(eq(ips.name, input.name))
+        .get()
+      if (duplicate) throw badRequest(`IP「${input.name}」已经存在`)
+      const inserted = db
+        .insert(ips)
+        .values({ name: input.name, createdAt: nowIso() })
+        .returning({ id: ips.id })
+        .get()
+      writeOperationLog(request, {
+        module: 'master-data',
+        action: 'create',
+        targetType: 'ip',
+        targetId: inserted.id,
+        targetName: input.name,
+        summary: `新增 IP「${input.name}」`,
+        detail: { name: input.name }
+      })
+      return ok(reply, getIp(inserted.id), 'IP 已新增')
+    }
+  )
+
+  app.put(
+    '/api/ips/:id',
+    { preHandler: requirePermission('master-data:edit') },
+    async (request, reply) => {
+      const { id } = idParamsSchema.parse(request.params)
+      const input = ipInputSchema.parse(request.body)
+      const existing = getIp(id)
+      if (!existing) throw notFound('IP 不存在或已被删除')
+      const duplicate = db
+        .select({ id: ips.id })
+        .from(ips)
+        .where(and(eq(ips.name, input.name), ne(ips.id, id)))
+        .get()
+      if (duplicate) throw badRequest(`IP「${input.name}」已经存在`)
+      db.update(ips).set({ name: input.name }).where(eq(ips.id, id)).run()
+      writeOperationLog(request, {
+        module: 'master-data',
+        action: 'update',
+        targetType: 'ip',
+        targetId: id,
+        targetName: input.name,
+        summary: `编辑 IP「${existing.name}」${existing.name !== input.name ? ` → 「${input.name}」` : ''}`,
+        detail: { before: existing, after: { ...existing, name: input.name } }
+      })
+      return ok(reply, getIp(id), 'IP 已保存')
+    }
+  )
+
+  app.delete(
+    '/api/ips/:id',
+    { preHandler: requirePermission('master-data:delete') },
+    async (request, reply) => {
+      const { id } = idParamsSchema.parse(request.params)
+      const existing = getIp(id)
+      if (!existing) throw notFound('IP 不存在或已被删除')
+      const usedByTheme = db
+        .select({ id: themes.id })
+        .from(themes)
+        .where(eq(themes.ipId, id))
+        .get()
+      const usedByCharacter = db
+        .select({ id: characters.id })
+        .from(characters)
+        .where(eq(characters.ipId, id))
+        .get()
+      const usedByItem = db
+        .select({ id: inventoryItems.id })
+        .from(inventoryItems)
+        .where(eq(inventoryItems.ipId, id))
+        .get()
+      if (usedByTheme || usedByCharacter || usedByItem) {
+        throw badRequest('该 IP 下还有主题、角色或商品，不能删除')
+      }
+      db.delete(ips).where(eq(ips.id, id)).run()
+      writeOperationLog(request, {
+        module: 'master-data',
+        action: 'delete',
+        targetType: 'ip',
+        targetId: id,
+        targetName: existing.name,
+        summary: `删除 IP「${existing.name}」`,
+        detail: { name: existing.name }
+      })
+      return ok(reply, null, 'IP 已删除')
+    }
+  )
+
   /* --------------------------------- 品类 --------------------------------- */
 
   app.post(

@@ -14,6 +14,7 @@ import { writeOperationLog } from '../lib/audit.js'
 import { getCollectionOrderBy } from '../lib/sorting.js'
 import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { getCategoryDescendantIdsByName } from '../lib/categories.js'
+import { parseListParam } from '../lib/query.js'
 import { requireMenu } from '../plugins/auth.js'
 
 const requireCollectionMenu = requireMenu('menu:collection')
@@ -145,7 +146,6 @@ function collectionBaseQuery() {
       sku: inventoryItems.sku,
       imageUrl: inventoryItems.imageUrl,
       price: inventoryItems.price,
-      status: inventoryItems.status,
       archiveNote: inventoryItems.note,
       ip: ips.name,
       category: categories.name,
@@ -195,20 +195,41 @@ function buildCollectionConditions(
       )
     )`)
   }
-  if (query.ip) conditions.push(eq(ips.name, query.ip))
-  if (query.category) {
-    const categoryIds = getCategoryDescendantIdsByName(query.category)
-    if (categoryIds) conditions.push(inArray(categories.id, categoryIds))
-    else conditions.push(eq(categories.name, query.category))
+  if (query.ip) {
+    const ipNames = parseListParam(query.ip)
+    conditions.push(
+      ipNames.length === 1 ? eq(ips.name, ipNames[0]) : inArray(ips.name, ipNames)
+    )
   }
-  if (query.theme) conditions.push(eq(themesTable.name, query.theme))
+  if (query.category) {
+    const categoryNames = parseListParam(query.category)
+    const categoryIds = new Set<number>()
+    for (const name of categoryNames) {
+      const ids = getCategoryDescendantIdsByName(name)
+      if (ids) ids.forEach((id) => categoryIds.add(id))
+    }
+    if (categoryIds.size > 0) conditions.push(inArray(categories.id, [...categoryIds]))
+    else if (categoryNames.length > 0) conditions.push(inArray(categories.name, categoryNames))
+  }
+  if (query.theme) {
+    const themeNames = parseListParam(query.theme)
+    conditions.push(
+      themeNames.length === 1
+        ? eq(themesTable.name, themeNames[0])
+        : inArray(themesTable.name, themeNames)
+    )
+  }
   if (query.role) {
+    const roleNames = parseListParam(query.role)
     conditions.push(sql`exists (
       select 1
       from inventory_item_characters ic
       inner join characters c on c.id = ic.character_id
       where ic.inventory_item_id = ${inventoryItems.id}
-        and c.name = ${query.role}
+        and c.name in (${sql.join(
+          roleNames.map((name) => sql`${name}`),
+          sql`, `
+        )})
     )`)
   }
   return conditions

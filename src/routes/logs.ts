@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { and, desc, eq, gte, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { operationLogs } from '../db/schema.js'
 import { badRequest, ok } from '../lib/http.js'
+import { parseListParam } from '../lib/query.js'
 import { requireMenu } from '../plugins/auth.js'
 
 const logsQuerySchema = z.object({
@@ -38,7 +39,14 @@ export async function logRoutes(app: FastifyInstance) {
   app.get('/api/logs', { preHandler: requireMenu('menu:logs') }, async (request, reply) => {
     const query = logsQuerySchema.parse(request.query)
     const conditions = []
-    if (query.module) conditions.push(eq(operationLogs.module, query.module))
+    if (query.module) {
+      const modules = parseListParam(query.module)
+      conditions.push(
+        modules.length === 1
+          ? eq(operationLogs.module, modules[0])
+          : inArray(operationLogs.module, modules)
+      )
+    }
     if (query.keyword) {
       const like = `%${query.keyword.toLowerCase()}%`
       conditions.push(sql`(

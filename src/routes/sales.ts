@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import {
   categories,
@@ -13,6 +13,7 @@ import {
 } from '../db/schema.js'
 import { attachInventoryDisplay, type InventoryDisplaySource } from '../lib/inventory-display.js'
 import { badRequest, notFound, ok } from '../lib/http.js'
+import { parseListParam } from '../lib/query.js'
 import { writeOperationLog } from '../lib/audit.js'
 import { requireAnyPermission, requireAuth, requirePermission } from '../plugins/auth.js'
 
@@ -154,7 +155,12 @@ function buildSaleConditions(query: z.infer<typeof salesPageQuerySchema>) {
       )
     )`)
   }
-  if (query.channel) conditions.push(eq(sales.channel, query.channel))
+  if (query.channel) {
+    const channels = parseListParam(query.channel)
+    conditions.push(
+      channels.length === 1 ? eq(sales.channel, channels[0]) : inArray(sales.channel, channels)
+    )
+  }
   if (query.startDate) conditions.push(gte(sales.soldAt, parseCstDayStart(query.startDate)))
   if (query.endDate) {
     const nextDay = new Date(new Date(parseCstDayStart(query.endDate)).getTime() + 24 * 60 * 60 * 1000)
